@@ -2,9 +2,11 @@
 
 Near-real-time sound level meter for an **ESP32-S3-DevKitC-1** and a **PCB Artists Regular** I2C MEMS dB module (VERSION **0x31**).
 
-**This PR is I2C serial bring-up only.** WS2812 LED bar, web UI, and Wi-Fi are stubbed for later — Craig is waiting on WS2812 hardware.
+Firmware is **I2C serial bring-up only.** WS2812 LED bar, web UI, and Wi-Fi are stubbed for later.
 
-## Hardware (this PR)
+Flash with **PlatformIO** (`pio run -t upload`) or **Arduino IDE**. Both use the same sketch in [`firmware/dbmeter/`](firmware/dbmeter/).
+
+## Hardware
 
 | Item | Value |
 | --- | --- |
@@ -43,13 +45,49 @@ Arduino sketch: [`firmware/dbmeter/dbmeter.ino`](firmware/dbmeter/dbmeter.ino)
 Thin driver from the [Regular register map](https://pcbartists.com/product-documentation/i2c-decibel-meter-programming-manual/):
 
 1. Wait **≥ 5 ms** after power.
-2. Read **VERSION 0x00** — expect **0x31**. Any other value (Spectrum `0x32`, Pro `0x3A`, …) prints and **halts**; this PR does not use those maps.
+2. Read **VERSION 0x00** — expect **0x31**. Any other value (Spectrum `0x32`, Pro `0x3A`, …) prints and **halts**; firmware does not use those maps.
 3. Scratch test on **0x05**.
 4. **CONTROL** A-weight (`0x02`).
 5. **Tavg = 125 ms** — write **0x07** (high `0x00`) then **0x08** (low `0x7D`).
 6. Clear min/max. Poll **DECIBEL 0x0A** (integer dB); **skip 255** as invalid.
 
-## How to flash (Arduino-ESP32 3.x)
+## How to flash (PlatformIO)
+
+Install [PlatformIO Core](https://docs.platformio.org/en/latest/core/installation.html) (`pip install platformio`) or the VS Code **PlatformIO IDE** extension. From the **repository root** (where [`platformio.ini`](platformio.ini) lives):
+
+```bash
+pio run
+pio run -t upload
+pio device monitor
+```
+
+`pio run` compiles. `pio run -t upload` flashes an **ESP32-S3-DevKitC-1**. `pio device monitor` is the serial monitor at **115200** baud.
+
+Upload and then open the monitor in one step:
+
+```bash
+pio run -t upload -t monitor
+```
+
+Default env `esp32-s3-devkitc-1` is **USB CDC On Boot** for the native **USB** port. If you use the **UART** USB-serial port instead:
+
+```bash
+pio run -e esp32-s3-devkitc-1-uart -t upload
+pio device monitor -e esp32-s3-devkitc-1-uart
+```
+
+PlatformIO auto-detects the port. To set it yourself:
+
+```bash
+pio run -t upload --upload-port PORT
+pio device monitor --port PORT
+```
+
+Replace `PORT` with `COM3`, `/dev/ttyACM0`, `/dev/cu.usbmodem*`, etc. If the port does not appear, hold **BOOT**, tap **RST**, then upload; tap **RST** after it finishes.
+
+The Arduino sketch is unchanged: [`platformio.ini`](platformio.ini) sets `src_dir = firmware/dbmeter`. PlatformIO is pinned to `espressif32@6.10.0` (Arduino-ESP32 **2.0.17**). Arduino IDE instructions below still use Espressif **3.x**. The sketch builds on both.
+
+## How to flash (Arduino IDE, Arduino-ESP32 3.x)
 
 1. Install [Arduino IDE 2.x](https://www.arduino.cc/en/software).
 2. **File → Preferences → Additional boards manager URLs**, add:
@@ -78,7 +116,7 @@ Replace `PORT` with your serial device. On some DevKitC-1 modules also set `--bo
 
 ## Serial monitor — what to expect
 
-Open **Tools → Serial Monitor** at **115200** baud (newline). Power the board with the module wired as above.
+Open the serial monitor at **115200** baud (`pio device monitor`, or Arduino IDE **Tools → Serial Monitor**, newline). Power the board with the module wired as above.
 
 On success you should see something like:
 
