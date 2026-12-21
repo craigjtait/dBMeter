@@ -8,7 +8,7 @@ build/
 # Arduino CLI
 .arduino/
 
-# PlatformIO (not used in this PR; ignore if added locally)
+# PlatformIO
 .pio/
 .pioenvs/
 .piolibdeps/
