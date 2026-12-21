@@ -27,7 +27,8 @@ bool dbm_read_n(TwoWire& bus, uint8_t reg, uint8_t* buf, uint8_t n) {
     return false;
   }
 
-  const uint8_t got = static_cast<uint8_t>(bus.requestFrom(DBM_ADDR, n, true));
+  const uint8_t got =
+      static_cast<uint8_t>(bus.requestFrom((uint8_t)DBM_ADDR, (size_t)n, true));
   if (got != n) {
     return false;
   }
