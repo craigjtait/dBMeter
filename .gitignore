@@ -1,0 +1,21 @@
+# Arduino IDE
+build/
+*.hex
+*.elf
+*.bin
+*.map
+
+# Arduino CLI
+.arduino/
+
+# PlatformIO (not used in this PR; ignore if added locally)
+.pio/
+.pioenvs/
+.piolibdeps/
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
