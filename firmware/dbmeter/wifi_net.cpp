@@ -1,4 +1,5 @@
 #include "wifi_net.h"
+#include "wifi_secrets_inc.h"
 
 #include <Arduino.h>
 #include <ESPmDNS.h>
@@ -7,20 +8,10 @@
 #include <stdio.h>
 #include <string.h>
 
-// STA join timeout before AP fallback. Declared before wifi_secrets.h.
+// Declared here (not after wifi_secrets.h). That gitignored header is included
+// only in wifi_secrets_inc.cpp, so a parse error there cannot make these look
+// undeclared.
 static constexpr uint32_t kStaTimeoutMs = 15000;
-
-#if __has_include("wifi_secrets.h")
-#include "wifi_secrets.h"
-#endif
-
-#ifndef WIFI_STA_SSID
-#define WIFI_STA_SSID ""
-#endif
-#ifndef WIFI_STA_PASSWORD
-#define WIFI_STA_PASSWORD ""
-#endif
-
 static constexpr const char* kNvsNs = "wifi";
 static constexpr const char* kNvsSsid = "ssid";
 static constexpr const char* kNvsPass = "pass";
@@ -65,9 +56,10 @@ static void load_sta_credentials(char* ssid, size_t ssid_len, char* pass, size_t
 
   // Compile-time secrets (gitignored wifi_secrets.h) seed NVS so a reflash
   // can set STA without putting a password in the repo.
-  if (WIFI_STA_SSID[0] != '\0') {
-    (void)prefs.putString(kNvsSsid, WIFI_STA_SSID);
-    (void)prefs.putString(kNvsPass, WIFI_STA_PASSWORD);
+  const char* seed_ssid = wifi_secrets_ssid();
+  if (seed_ssid[0] != '\0') {
+    (void)prefs.putString(kNvsSsid, seed_ssid);
+    (void)prefs.putString(kNvsPass, wifi_secrets_password());
   }
 
   const size_t got_ssid = prefs.getString(kNvsSsid, ssid, ssid_len);
