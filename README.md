@@ -2,7 +2,7 @@
 
 Near-real-time sound level meter for an **ESP32-S3-DevKitC-1** and a **PCB Artists Regular** I2C MEMS dB module (VERSION **0x31**).
 
-Firmware is **I2C serial bring-up only.** WS2812 LED bar, web UI, and Wi-Fi are stubbed for later.
+Firmware reads calibrated dB over I2C, prints it on serial, and serves a local web page that streams the same readings over WebSocket. **STA with AP fallback.** WS2812 LED bar is not in this firmware.
 
 Flash with **PlatformIO** (`pio run -t upload`) or **Arduino IDE**. Both use the same sketch in [`firmware/dbmeter/`](firmware/dbmeter/).
 
@@ -25,10 +25,10 @@ ESP32-S3-DevKitC-1                 PCB Artists Regular (5-pin)
 GND  ----------------------------> GND
 GPIO 8 (SDA) --+----------------> SDA
                |
-            4.7 kΩ to 3V3
+            4.7 kΩ to 3.3 V
 GPIO 9 (SCL) --+----------------> SCL
                |
-            4.7 kΩ to 3V3
+            4.7 kΩ to 3.3 V
 INT                                leave open (optional GPIO 10 later)
 ```
 
@@ -38,6 +38,64 @@ Keep the I2C cable short (under ~15 cm). Keep the MEMS port (bottom of the modul
 
 WS2812 (GPIO 21, 5 V strip power, common GND) is **not** part of this firmware.
 
+## Wi-Fi — how to connect
+
+The HTTP UI is on **port 80**. There is no password in git.
+
+### AP (default, no home network configured)
+
+If NVS has no STA SSID (and you have not added `wifi_secrets.h`), the board starts an **open** soft-AP:
+
+| | |
+| --- | --- |
+| SSID | `DbMeter-xxxx` (`xxxx` = last four hex digits of the Wi-Fi MAC) |
+| Password | none (open) |
+| URL | **http://192.168.10.1** (`192.168.10.0/24`; not `192.168.4.0/24`, which is already in use on the home LAN) |
+
+1. Join `DbMeter-xxxx` from a phone or laptop.
+2. Open **http://192.168.10.1** (some phones need “use network without internet”).
+3. Serial prints the exact SSID, for example `Wi-Fi: AP "DbMeter-A1B2"  http://192.168.10.1`.
+
+### STA (home Wi-Fi)
+
+If an SSID is stored in NVS, the board tries that network for 15 s. On success it prints the STA IP and advertises **http://dbmeter.local**. On failure it falls back to the AP above.
+
+Set the SSID and password **on the device**, not in the repository:
+
+```bash
+cp firmware/dbmeter/wifi_secrets.h.example firmware/dbmeter/wifi_secrets.h
+```
+
+Edit `WIFI_STA_SSID` and `WIFI_STA_PASSWORD`, then flash. Those values are copied into NVS on boot. `wifi_secrets.h` is gitignored — do not commit it.
+
+A later flash **without** `wifi_secrets.h` still uses whatever is already in NVS. To go back to AP-only, erase flash (`pio run -t erase`) or overwrite NVS with empty secrets (SSID `""`).
+
+## Web UI — what the page shows
+
+Open `/` on the AP or STA address. The page is served from flash (no cloud, no CDN).
+
+| On screen | Meaning |
+| --- | --- |
+| Large dB number | Integer A-weighted SPL, last 125 ms window (green &lt; 60, amber 60–90, red ≥ 90) |
+| 12-segment bar | Same mapping the LED strip will use later: 30–120 dB, 7.5 dB/segment, green / amber / red |
+| Min / Max | Module min and max since power-up (or min/max clear) |
+| Footer | Tavg (125 ms) and weighting (A) |
+| LIVE | WebSocket connected; otherwise the page polls `GET /api/level` |
+
+WebSocket **`/ws`** pushes JSON about **10 times per second**:
+
+```json
+{"db":42,"min":35,"max":48,"tavg_ms":125,"weight":"A"}
+```
+
+Fallback (curl / if WS is blocked):
+
+```bash
+curl http://192.168.10.1/api/level
+```
+
+I2C polling runs on **core 1**. Wi-Fi, HTTP, and WebSocket run on **core 0**, so a phone in another room should not stall the sensor.
+
 ## Firmware
 
 Arduino sketch: [`firmware/dbmeter/dbmeter.ino`](firmware/dbmeter/dbmeter.ino)
@@ -45,11 +103,13 @@ Arduino sketch: [`firmware/dbmeter/dbmeter.ino`](firmware/dbmeter/dbmeter.ino)
 Thin driver from the [Regular register map](https://pcbartists.com/product-documentation/i2c-decibel-meter-programming-manual/):
 
 1. Wait **≥ 5 ms** after power.
-2. Read **VERSION 0x00** — expect **0x31**. Any other value (Spectrum `0x32`, Pro `0x3A`, …) prints and **halts**; firmware does not use those maps.
+2. Read **VERSION 0x00** — expect **0x31**. Any other value (Spectrum `0x32`, Pro `0x3A`, …) prints and **does not poll**; firmware does not use those maps.
 3. Scratch test on **0x05**.
 4. **CONTROL** A-weight (`0x02`).
 5. **Tavg = 125 ms** — write **0x07** (high `0x00`) then **0x08** (low `0x7D`).
 6. Clear min/max. Poll **DECIBEL 0x0A** (integer dB); **skip 255** as invalid.
+
+Wi-Fi still starts if the module is missing so you can confirm the web stack.
 
 ## How to flash (PlatformIO)
 
@@ -85,7 +145,7 @@ pio device monitor --port PORT
 
 Replace `PORT` with `COM3`, `/dev/ttyACM0`, `/dev/cu.usbmodem*`, etc. If the port does not appear, hold **BOOT**, tap **RST**, then upload; tap **RST** after it finishes.
 
-The Arduino sketch is unchanged: [`platformio.ini`](platformio.ini) sets `src_dir = firmware/dbmeter`. PlatformIO is pinned to `espressif32@6.10.0` (Arduino-ESP32 **2.0.17**). Arduino IDE instructions below still use Espressif **3.x**. The sketch builds on both.
+The Arduino sketch is unchanged: [`platformio.ini`](platformio.ini) sets `src_dir = firmware/dbmeter`. PlatformIO is pinned to `espressif32@6.10.0` (Arduino-ESP32 **2.0.17**). Arduino IDE instructions below still use Espressif **3.x**. The sketch builds on both. No extra libraries — HTTP/WebSocket uses the ESP-IDF server built into the Arduino core.
 
 ## How to flash (Arduino IDE, Arduino-ESP32 3.x)
 
@@ -127,23 +187,26 @@ VERSION=0x31 (expected 0x31 Regular MEMS)
 Scratch OK
 Tavg=125 ms  weight=A
 ID=A1B2C3D4
+Wi-Fi: no STA SSID in NVS — starting AP
+Wi-Fi: AP "DbMeter-A1B2"  http://192.168.10.1
+HTTP: /  /api/level  /ws  (10 Hz JSON)
 VERSION=0x31 ID=A1B2C3D4 dB=42 min=35 max=48
 VERSION=0x31 ID=A1B2C3D4 dB=43 min=35 max=49
 ```
 
-Lines with `VERSION`, `ID`, `dB`, `min`, `max` repeat at about **2 Hz**. `ID` is the module’s 32-bit unique ID (registers 0x01–0x04). `dB` is integer A-weighted SPL over the last 125 ms.
+Lines with `VERSION`, `ID`, `dB`, `min`, `max` still repeat at about **2 Hz**. `ID` is the module’s 32-bit unique ID (registers 0x01–0x04). `dB` is integer A-weighted SPL over the last 125 ms. Serial never prints the STA password.
 
 A quiet indoor room is often about **30–50 dBA**; talking nearby **50–70**; a clap raises `max`. Values of **255** are dropped and do not print.
 
 | If you see | Likely cause |
 | --- | --- |
 | `I2C bus error` | Wiring, **5 V on 3V3**, missing **4.7 kΩ** pull-ups, or module not powered |
-| `Unexpected VERSION` | Wrong SKU (Spectrum/Pro) — firmware stops on purpose |
+| `Unexpected VERSION` | Wrong SKU (Spectrum/Pro) — firmware does not poll that map |
 | `SCRATCH ... failed` | Bus too fast/long without pull-ups, or a bad connection |
 | No serial text | Wrong USB port, baud not 115200, or CDC On Boot mismatch |
+| `STA failed — falling back to AP` | Wrong SSID/password, or the AP is out of range |
 
 ## Out of scope (later PRs)
 
 - WS2812B × 12 on **GPIO 21** (not USB 19/20, not onboard RGB 48)
-- Local web UI and WebSocket
-- Wi-Fi STA with AP fallback (`DbMeter-xxxx`)
+- In-page Wi-Fi settings (use `wifi_secrets.h` / NVS for now)

@@ -13,6 +13,9 @@ build/
 .pioenvs/
 .piolibdeps/
 
+# STA credentials (copy from firmware/dbmeter/wifi_secrets.h.example)
+firmware/dbmeter/wifi_secrets.h
+
 # Editors
 .vscode/
 .idea/

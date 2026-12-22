@@ -9,6 +9,6 @@ static constexpr int PIN_I2C_SDA = 8;
 static constexpr int PIN_I2C_SCL = 9;
 static constexpr uint32_t I2C_FREQ_HZ = 100000;
 
-// Reserved for later PRs (not implemented here — waiting on WS2812 hardware):
+// Reserved for a later PR (not implemented here — no WS2812 in this firmware):
 // static constexpr int PIN_WS2812_DIN = 21;  // RMT; not USB 19/20, not onboard RGB 48
 // static constexpr int PIN_DBM_INT = 10;     // optional open-drain INT, unused in v1
