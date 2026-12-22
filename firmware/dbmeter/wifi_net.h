@@ -11,6 +11,6 @@ struct WifiInfo {
 };
 
 // STA if NVS (or wifi_secrets.h) has an SSID; otherwise / on failure, soft-AP
-// "DbMeter-xxxx" at 192.168.4.1. Never logs the STA password.
+// "DbMeter-xxxx" at 192.168.10.1. Never logs the STA password.
 bool wifi_net_start();
 WifiInfo wifi_net_info();

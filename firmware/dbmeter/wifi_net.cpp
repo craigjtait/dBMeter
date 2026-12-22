@@ -23,6 +23,9 @@ static constexpr const char* kNvsNs = "wifi";
 static constexpr const char* kNvsSsid = "ssid";
 static constexpr const char* kNvsPass = "pass";
 static constexpr const char* kMdnsHost = "dbmeter";
+// Not 192.168.4.0/24 — that subnet is already in use on Craig's LAN.
+static constexpr uint8_t kApOctet3 = 10;
+static constexpr const char* kApIpStr = "192.168.10.1";
 
 static WifiInfo g_info = {};
 
@@ -86,8 +89,8 @@ static bool start_ap() {
   fill_ap_ssid(ap_ssid, sizeof(ap_ssid));
 
   WiFi.mode(WIFI_AP);
-  const IPAddress ip(192, 168, 4, 1);
-  const IPAddress gw(192, 168, 4, 1);
+  const IPAddress ip(192, 168, kApOctet3, 1);
+  const IPAddress gw(192, 168, kApOctet3, 1);
   const IPAddress mask(255, 255, 255, 0);
   if (!WiFi.softAPConfig(ip, gw, mask)) {
     Serial.println("Wi-Fi: softAPConfig failed");
@@ -100,11 +103,12 @@ static bool start_ap() {
 
   g_info.mode = WifiMode::Ap;
   copy_bounded(g_info.ssid, sizeof(g_info.ssid), ap_ssid);
-  copy_bounded(g_info.ip, sizeof(g_info.ip), "192.168.4.1");
+  copy_bounded(g_info.ip, sizeof(g_info.ip), kApIpStr);
 
   Serial.print("Wi-Fi: AP \"");
   print_ssid(ap_ssid);
-  Serial.println("\"  http://192.168.4.1");
+  Serial.print("\"  http://");
+  Serial.println(kApIpStr);
   return true;
 }
 

@@ -50,11 +50,11 @@ If NVS has no STA SSID (and you have not added `wifi_secrets.h`), the board star
 | --- | --- |
 | SSID | `DbMeter-xxxx` (`xxxx` = last four hex digits of the Wi-Fi MAC) |
 | Password | none (open) |
-| URL | **http://192.168.4.1** |
+| URL | **http://192.168.10.1** (`192.168.10.0/24`; not `192.168.4.0/24`, which is already in use on the home LAN) |
 
 1. Join `DbMeter-xxxx` from a phone or laptop.
-2. Open **http://192.168.4.1** (some phones need “use network without internet”).
-3. Serial prints the exact SSID, for example `Wi-Fi: AP "DbMeter-A1B2"  http://192.168.4.1`.
+2. Open **http://192.168.10.1** (some phones need “use network without internet”).
+3. Serial prints the exact SSID, for example `Wi-Fi: AP "DbMeter-A1B2"  http://192.168.10.1`.
 
 ### STA (home Wi-Fi)
 
@@ -91,7 +91,7 @@ WebSocket **`/ws`** pushes JSON about **10 times per second**:
 Fallback (curl / if WS is blocked):
 
 ```bash
-curl http://192.168.4.1/api/level
+curl http://192.168.10.1/api/level
 ```
 
 I2C polling runs on **core 1**. Wi-Fi, HTTP, and WebSocket run on **core 0**, so a phone in another room should not stall the sensor.
@@ -188,7 +188,7 @@ Scratch OK
 Tavg=125 ms  weight=A
 ID=A1B2C3D4
 Wi-Fi: no STA SSID in NVS — starting AP
-Wi-Fi: AP "DbMeter-A1B2"  http://192.168.4.1
+Wi-Fi: AP "DbMeter-A1B2"  http://192.168.10.1
 HTTP: /  /api/level  /ws  (10 Hz JSON)
 VERSION=0x31 ID=A1B2C3D4 dB=42 min=35 max=48
 VERSION=0x31 ID=A1B2C3D4 dB=43 min=35 max=49
