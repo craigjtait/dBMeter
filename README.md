@@ -54,11 +54,11 @@ If NVS has no STA SSID (and you have not added `wifi_secrets.h`), the board star
 
 1. Join `DbMeter-xxxx` from a phone or laptop.
 2. Open **http://192.168.10.1** (some phones need “use network without internet”).
-3. Serial prints the exact SSID, for example `Wi-Fi: AP "DbMeter-A1B2"  http://192.168.10.1`.
+3. Serial prints the exact SSID, for example `Wi-Fi: AP SSID DbMeter-A1B2` then `Wi-Fi: AP IP 192.168.10.1`.
 
 ### STA (home Wi-Fi)
 
-If an SSID is stored in NVS, the board tries that network for 15 s. On success it prints the STA IP and advertises **http://dbmeter.local**. On failure it falls back to the AP above.
+If an SSID is stored in NVS, the board tries that network for 15 s (`Wi-Fi: STA try …`). On success it prints the STA IP and `Wi-Fi: mDNS dbmeter.local`. On failure it prints `Wi-Fi: STA fail` and falls back to the AP above.
 
 Set the SSID and password **on the device**, not in the repository:
 
@@ -187,12 +187,16 @@ VERSION=0x31 (expected 0x31 Regular MEMS)
 Scratch OK
 Tavg=125 ms  weight=A
 ID=A1B2C3D4
-Wi-Fi: no STA SSID in NVS — starting AP
-Wi-Fi: AP "DbMeter-A1B2"  http://192.168.10.1
+Wi-Fi: start
+Wi-Fi: no STA SSID — starting AP
+Wi-Fi: AP SSID DbMeter-A1B2
+Wi-Fi: AP IP 192.168.10.1
 HTTP: /  /api/level  /ws  (10 Hz JSON)
 VERSION=0x31 ID=A1B2C3D4 dB=42 min=35 max=48
 VERSION=0x31 ID=A1B2C3D4 dB=43 min=35 max=49
 ```
+
+STA success looks like `Wi-Fi: start` then `Wi-Fi: STA try …`, `Wi-Fi: STA IP …`, `Wi-Fi: mDNS dbmeter.local`. STA fail is `Wi-Fi: STA fail` then the AP SSID/IP lines above.
 
 Lines with `VERSION`, `ID`, `dB`, `min`, `max` still repeat at about **2 Hz**. `ID` is the module’s 32-bit unique ID (registers 0x01–0x04). `dB` is integer A-weighted SPL over the last 125 ms. Serial never prints the STA password.
 
@@ -204,7 +208,7 @@ A quiet indoor room is often about **30–50 dBA**; talking nearby **50–70**; 
 | `Unexpected VERSION` | Wrong SKU (Spectrum/Pro) — firmware does not poll that map |
 | `SCRATCH ... failed` | Bus too fast/long without pull-ups, or a bad connection |
 | No serial text | Wrong USB port, baud not 115200, or CDC On Boot mismatch |
-| `STA failed — falling back to AP` | Wrong SSID/password, or the AP is out of range |
+| `Wi-Fi: STA fail` | Wrong SSID/password, or the AP is out of range |
 
 ## Out of scope (later PRs)
 
