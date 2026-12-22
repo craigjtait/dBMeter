@@ -66,7 +66,7 @@ Set the SSID and password **on the device**, not in the repository:
 cp firmware/dbmeter/wifi_secrets.h.example firmware/dbmeter/wifi_secrets.h
 ```
 
-Edit `WIFI_STA_SSID` and `WIFI_STA_PASSWORD`, then flash. Those values are copied into NVS on boot. `wifi_secrets.h` is gitignored — do not commit it.
+Edit `WIFI_STA_SSID` and `WIFI_STA_PASSWORD` (keep the leading `#` on both `#define` lines), then flash. Those values are copied into NVS on boot. `wifi_secrets.h` is gitignored — do not commit it.
 
 A later flash **without** `wifi_secrets.h` still uses whatever is already in NVS. To go back to AP-only, erase flash (`pio run -t erase`) or overwrite NVS with empty secrets (SSID `""`).
 

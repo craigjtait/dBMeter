@@ -7,6 +7,9 @@
 #include <stdio.h>
 #include <string.h>
 
+// STA join timeout before AP fallback. Declared before wifi_secrets.h.
+static constexpr uint32_t kStaTimeoutMs = 15000;
+
 #if __has_include("wifi_secrets.h")
 #include "wifi_secrets.h"
 #endif
@@ -18,7 +21,6 @@
 #define WIFI_STA_PASSWORD ""
 #endif
 
-static constexpr uint32_t kStaTimeoutMs = 15000;
 static constexpr const char* kNvsNs = "wifi";
 static constexpr const char* kNvsSsid = "ssid";
 static constexpr const char* kNvsPass = "pass";
