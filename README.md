@@ -15,7 +15,7 @@ Flash with **PlatformIO** (`pio run -t upload`) or **Arduino IDE**. Both use the
 | Power | **3.3 V only** on the module **3V3** pin |
 | I2C | **SDA = GPIO 8**, **SCL = GPIO 9**, **100 kHz** |
 | Pull-ups | External **4.7 kΩ** on SDA and SCL to **3.3 V** (required at 100 kHz) |
-| WS2812B | **DIN = GPIO 21** via **SN74AHCT125** (3.3 V → 5 V). Default **N = 28**. Separate **5 V / 4 A** strip supply, common GND |
+| WS2812B | **DIN = GPIO 10** via **SN74AHCT125** (3.3 V → 5 V). Same header as SDA/SCL. Default **N = 28**. Separate **5 V / 4 A** strip supply, common GND |
 | LED count | Compile-time `WS2812_LED_COUNT` (default **28**; set to **12** for a shorter bar) |
 
 ### Wiring
@@ -31,11 +31,11 @@ GPIO 8 (SDA) --+----------------> SDA
 GPIO 9 (SCL) --+----------------> SCL
                |
             4.7 kΩ to 3.3 V
-INT                                leave open (optional GPIO 10 later)
+INT                                leave open (not GPIO 10 — that pin is WS2812 DIN)
 
 ESP32-S3-DevKitC-1                 WS2812B strip (5 V)
 ------------------                 -------------------
-GPIO 21 --> SN74AHCT125 --> DIN
+GPIO 10 --> SN74AHCT125 --> DIN
 GND  ----------------------------> GND  (common with MCU)
                                    5 V from the **separate 4 A supply**, not the 3.3 V rail
 ```
@@ -44,7 +44,7 @@ GND  ----------------------------> GND  (common with MCU)
 
 Keep the I2C cable short (under ~15 cm). Keep the MEMS port (bottom of the module) clear.
 
-Power the strip from the **separate 5 V / 4 A** supply. Share **GND** with the ESP32. Do not power the strip from the MCU 3.3 V pin. Data is GPIO **21** only (not USB 19/20, not onboard RGB 48).
+Power the strip from the **separate 5 V / 4 A** supply. Share **GND** with the ESP32. Do not power the strip from the MCU 3.3 V pin. Data is GPIO **10** only (same header as SDA=8 / SCL=9; not USB 19/20, not onboard RGB 48, not GPIO 21 on the opposite header).
 
 ### LED count (28 default, 12 later)
 
@@ -58,7 +58,7 @@ The bar maps **30–120 dB** linearly across N LEDs (`round((dB − 30) × N / 9
 
 ### If the strip is absent or init fails
 
-WS2812 has no presence detect. If RMT init or the LED task fails, serial prints `WS2812: init failed` (or `task failed`) and **Wi-Fi, HTTP, and WebSocket keep running**. If init succeeded but the strip is unplugged, GPIO 21 still sends frames; nothing lights; serial, web UI, and I2C sampling are unchanged.
+WS2812 has no presence detect. If RMT init or the LED task fails, serial prints `WS2812: init failed` (or `task failed`) and **Wi-Fi, HTTP, and WebSocket keep running**. If init succeeded but the strip is unplugged, GPIO 10 still sends frames; nothing lights; serial, web UI, and I2C sampling are unchanged.
 
 ## Wi-Fi — how to connect
 
@@ -209,7 +209,7 @@ VERSION=0x31 (expected 0x31 Regular MEMS)
 Scratch OK
 Tavg=125 ms  weight=A
 ID=A1B2C3D4
-WS2812: GPIO21 N=28 brightness=48/255 (core 1; missing strip is OK)
+WS2812: GPIO10 N=28 brightness=48/255 (core 1; missing strip is OK)
 Wi-Fi: start
 Wi-Fi: no STA SSID — starting AP
 Wi-Fi: AP SSID DbMeter-A1B2

@@ -9,8 +9,10 @@ static constexpr int PIN_I2C_SDA = 8;
 static constexpr int PIN_I2C_SCL = 9;
 static constexpr uint32_t I2C_FREQ_HZ = 100000;
 
-// WS2812 DIN through SN74AHCT125 (3.3 V → 5 V). Not USB 19/20, not onboard RGB 48.
-static constexpr int PIN_WS2812_DIN = 21;
+// WS2812 DIN through SN74AHCT125 (3.3 V → 5 V). Same DevKitC-1 header as
+// SDA=8 / SCL=9 (GPIO 10 is next to SCL). Not USB 19/20, not onboard RGB 48,
+// not GPIO 21 (opposite header — too far for a narrow breadboard).
+static constexpr int PIN_WS2812_DIN = 10;
 
 // Bench strip is 28 LEDs; set to 12 for a shorter bar. Override from
 // platformio.ini with -DWS2812_LED_COUNT=12 (Arduino IDE: change this value).
@@ -22,5 +24,4 @@ static constexpr int PIN_WS2812_DIN = 21;
 #error "WS2812_LED_COUNT must be 1..255"
 #endif
 
-// Reserved:
-// static constexpr int PIN_DBM_INT = 10;  // optional open-drain INT, unused in v1
+// Module INT left open (unused in v1). Do not wire INT to GPIO 10 — that pin is DIN.
