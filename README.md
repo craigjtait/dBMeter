@@ -15,8 +15,8 @@ Flash with **PlatformIO** (`pio run -t upload`) or **Arduino IDE**. Both use the
 | Power | **3.3 V only** on the module **3V3** pin |
 | I2C | **SDA = GPIO 8**, **SCL = GPIO 9**, **100 kHz** |
 | Pull-ups | External **4.7 kΩ** on SDA and SCL to **3.3 V** (required at 100 kHz) |
-| WS2812B | **DIN = GPIO 10** via **SN74AHCT125** (3.3 V → 5 V). Same header as SDA/SCL. Default **N = 28**. Separate **5 V / 4 A** strip supply, common GND |
-| LED count | Compile-time `WS2812_LED_COUNT` (default **28**; set to **12** for a shorter bar) |
+| WS2812B | **DIN = GPIO 10** via **SN74AHCT125** (3.3 V → 5 V). Same header as SDA/SCL. Default **N = 12**. Separate **5 V / 4 A** strip supply, common GND |
+| LED count | Compile-time `WS2812_LED_COUNT` (default **12**; set to **28** for a longer bar) |
 
 ### Wiring
 
@@ -46,13 +46,13 @@ Keep the I2C cable short (under ~15 cm). Keep the MEMS port (bottom of the modul
 
 Power the strip from the **separate 5 V / 4 A** supply. Share **GND** with the ESP32. Do not power the strip from the MCU 3.3 V pin. Data is GPIO **10** only (same header as SDA=8 / SCL=9; not USB 19/20, not onboard RGB 48, not GPIO 21 on the opposite header).
 
-### LED count (28 default, 12 later)
+### LED count (12 default)
 
 Change the compile-time constant. Do not invent a different data pin.
 
-**Arduino IDE:** in [`firmware/dbmeter/pins.h`](firmware/dbmeter/pins.h) set `#define WS2812_LED_COUNT 12` (default is `28`).
+**Arduino IDE:** in [`firmware/dbmeter/pins.h`](firmware/dbmeter/pins.h) the default is `#define WS2812_LED_COUNT 12`. Set it to `28` for a longer bar.
 
-**PlatformIO:** either edit that same `#define`, or add `-DWS2812_LED_COUNT=12` to `build_flags` in [`platformio.ini`](platformio.ini).
+**PlatformIO:** either edit that same `#define`, or add `-DWS2812_LED_COUNT=28` to `build_flags` in [`platformio.ini`](platformio.ini).
 
 The bar maps **30–120 dB** linearly across N LEDs (`round((dB − 30) × N / 90)`). For N = 12 that is 7.5 dB/LED; for N = 28 it is about 3.2 dB/LED. Segment colors match the web UI: green `#3ee07a` for 30–60 dB, yellow `#f0c43a` for 60–90, red `#ff5a4e` for 90–120.
 
@@ -99,7 +99,7 @@ Open `/` on the AP or STA address. The page is served from flash (no cloud, no C
 | On screen | Meaning |
 | --- | --- |
 | Large dB number | Integer A-weighted SPL, last 125 ms window (green &lt; 60, amber 60–90, red ≥ 90) |
-| Bar | Same mapping as the WS2812 strip: 30–120 dB across `led_n` segments (default 28), green / amber / red |
+| Bar | Same mapping as the WS2812 strip: 30–120 dB across `led_n` segments (default 12), green / yellow / red |
 | Min / Max | Module min and max since power-up (or min/max clear) |
 | Footer | Tavg (125 ms) and weighting (A) |
 | LIVE | WebSocket connected; otherwise the page polls `GET /api/level` |
@@ -107,7 +107,7 @@ Open `/` on the AP or STA address. The page is served from flash (no cloud, no C
 WebSocket **`/ws`** pushes JSON about **10 times per second**:
 
 ```json
-{"db":42,"min":35,"max":48,"tavg_ms":125,"weight":"A","leds":4,"led_n":28}
+{"db":42,"min":35,"max":48,"tavg_ms":125,"weight":"A","leds":2,"led_n":12}
 ```
 
 Fallback (curl / if WS is blocked):
@@ -209,7 +209,7 @@ VERSION=0x31 (expected 0x31 Regular MEMS)
 Scratch OK
 Tavg=125 ms  weight=A
 ID=A1B2C3D4
-WS2812: GPIO10 N=28 brightness=48/255 (core 1; missing strip is OK)
+WS2812: GPIO10 N=12 brightness=48/255 (core 1; missing strip is OK)
 Wi-Fi: start
 Wi-Fi: no STA SSID — starting AP
 Wi-Fi: AP SSID DbMeter-A1B2

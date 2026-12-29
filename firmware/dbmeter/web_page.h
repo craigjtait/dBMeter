@@ -34,7 +34,7 @@ static const char WEB_PAGE[] = R"html(<!DOCTYPE html>
   .readout { text-align: center; }
   #db { font-size: clamp(5rem, 22vw, 8.5rem); font-weight: 700; line-height: 0.9; font-variant-numeric: tabular-nums; letter-spacing: -0.05em; }
   .unit { margin-top: 0.35rem; color: var(--muted); letter-spacing: 0.2em; font-size: 0.95rem; }
-  .bar { display: grid; grid-template-columns: repeat(28, 1fr); gap: 0.2rem; margin: 1.75rem 0 1.5rem; height: 3.25rem; }
+  .bar { display: grid; grid-template-columns: repeat(12, 1fr); gap: 0.35rem; margin: 1.75rem 0 1.5rem; height: 3.25rem; }
   .seg { border-radius: 0.35rem; background: var(--off); outline: 1px solid #0000; }
   .seg.g.on { background: var(--g); box-shadow: 0 0 10px #3ee07a66; }
   .seg.y.on { background: var(--y); box-shadow: 0 0 10px #f0c43a66; }
@@ -103,7 +103,7 @@ static const char WEB_PAGE[] = R"html(<!DOCTYPE html>
     return Math.max(0, Math.min(n, x));
   }
 
-  rebuildBar(28);
+  rebuildBar(12);
 
   function apply(msg) {
     if (!msg || typeof msg !== "object") return;
@@ -114,7 +114,7 @@ static const char WEB_PAGE[] = R"html(<!DOCTYPE html>
     dbEl.textContent = String(Math.round(db));
     if (Number.isFinite(mn)) minEl.textContent = String(Math.round(mn));
     if (Number.isFinite(mx)) maxEl.textContent = String(Math.round(mx));
-    const ledN = clampInt(msg.led_n, 1, 255) || segs.length || 28;
+    const ledN = clampInt(msg.led_n, 1, 255) || segs.length || 12;
     rebuildBar(ledN);
     const fromFw = clampInt(msg.leds, 0, ledN);
     const n = fromFw == null ? ledsFromDb(db, ledN) : fromFw;

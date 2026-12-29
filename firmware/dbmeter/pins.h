@@ -14,10 +14,10 @@ static constexpr uint32_t I2C_FREQ_HZ = 100000;
 // not GPIO 21 (opposite header — too far for a narrow breadboard).
 static constexpr int PIN_WS2812_DIN = 10;
 
-// Bench strip is 28 LEDs; set to 12 for a shorter bar. Override from
-// platformio.ini with -DWS2812_LED_COUNT=12 (Arduino IDE: change this value).
+// Default 12 LEDs. Override from platformio.ini with -DWS2812_LED_COUNT=28
+// for a longer bar (Arduino IDE: change this value).
 #ifndef WS2812_LED_COUNT
-#define WS2812_LED_COUNT 28
+#define WS2812_LED_COUNT 12
 #endif
 
 #if WS2812_LED_COUNT < 1 || WS2812_LED_COUNT > 255
