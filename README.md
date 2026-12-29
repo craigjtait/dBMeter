@@ -2,7 +2,7 @@
 
 Near-real-time sound level meter for an **ESP32-S3-DevKitC-1** and a **PCB Artists Regular** I2C MEMS dB module (VERSION **0x31**).
 
-Firmware reads calibrated dB over I2C, prints it on serial, and serves a local web page that streams the same readings over WebSocket. **STA with AP fallback.** WS2812 LED bar is not in this firmware.
+Firmware reads calibrated dB over I2C, prints it on serial, drives a **WS2812B bar** from the same samples, and serves a local web page that streams those readings over WebSocket. **STA with AP fallback.**
 
 Flash with **PlatformIO** (`pio run -t upload`) or **Arduino IDE**. Both use the same sketch in [`firmware/dbmeter/`](firmware/dbmeter/).
 
@@ -15,6 +15,8 @@ Flash with **PlatformIO** (`pio run -t upload`) or **Arduino IDE**. Both use the
 | Power | **3.3 V only** on the module **3V3** pin |
 | I2C | **SDA = GPIO 8**, **SCL = GPIO 9**, **100 kHz** |
 | Pull-ups | External **4.7 kΩ** on SDA and SCL to **3.3 V** (required at 100 kHz) |
+| WS2812B | **DIN = GPIO 21** via **SN74AHCT125** (3.3 V → 5 V). Default **N = 28**. Separate **5 V / 4 A** strip supply, common GND |
+| LED count | Compile-time `WS2812_LED_COUNT` (default **28**; set to **12** for a shorter bar) |
 
 ### Wiring
 
@@ -30,13 +32,33 @@ GPIO 9 (SCL) --+----------------> SCL
                |
             4.7 kΩ to 3.3 V
 INT                                leave open (optional GPIO 10 later)
+
+ESP32-S3-DevKitC-1                 WS2812B strip (5 V)
+------------------                 -------------------
+GPIO 21 --> SN74AHCT125 --> DIN
+GND  ----------------------------> GND  (common with MCU)
+                                   5 V from the **separate 4 A supply**, not the 3.3 V rail
 ```
 
 **Do not put 5 V on the module 3V3 pin.** That destroys it. The I2C bus is open-drain and 5 V-tolerant, but module **VDD must stay 3.3 V**. Use the DevKit **3V3** rail, not **5V** / **VBUS**.
 
 Keep the I2C cable short (under ~15 cm). Keep the MEMS port (bottom of the module) clear.
 
-WS2812 (GPIO 21, 5 V strip power, common GND) is **not** part of this firmware.
+Power the strip from the **separate 5 V / 4 A** supply. Share **GND** with the ESP32. Do not power the strip from the MCU 3.3 V pin. Data is GPIO **21** only (not USB 19/20, not onboard RGB 48).
+
+### LED count (28 default, 12 later)
+
+Change the compile-time constant. Do not invent a different data pin.
+
+**Arduino IDE:** in [`firmware/dbmeter/pins.h`](firmware/dbmeter/pins.h) set `#define WS2812_LED_COUNT 12` (default is `28`).
+
+**PlatformIO:** either edit that same `#define`, or add `-DWS2812_LED_COUNT=12` to `build_flags` in [`platformio.ini`](platformio.ini).
+
+The bar maps **30–120 dB** linearly across N LEDs (`round((dB − 30) × N / 90)`). For N = 12 that is 7.5 dB/LED; for N = 28 it is about 3.2 dB/LED. Green / amber / red follow 30–60 / 60–90 / 90–120 dB. A 1 s peak-hold tick is white.
+
+### If the strip is absent or init fails
+
+WS2812 has no presence detect. If RMT init or the LED task fails, serial prints `WS2812: init failed` (or `task failed`) and **Wi-Fi, HTTP, and WebSocket keep running**. If init succeeded but the strip is unplugged, GPIO 21 still sends frames; nothing lights; serial, web UI, and I2C sampling are unchanged.
 
 ## Wi-Fi — how to connect
 
@@ -77,7 +99,7 @@ Open `/` on the AP or STA address. The page is served from flash (no cloud, no C
 | On screen | Meaning |
 | --- | --- |
 | Large dB number | Integer A-weighted SPL, last 125 ms window (green &lt; 60, amber 60–90, red ≥ 90) |
-| 12-segment bar | Same mapping the LED strip will use later: 30–120 dB, 7.5 dB/segment, green / amber / red |
+| Bar | Same mapping as the WS2812 strip: 30–120 dB across `led_n` segments (default 28), green / amber / red |
 | Min / Max | Module min and max since power-up (or min/max clear) |
 | Footer | Tavg (125 ms) and weighting (A) |
 | LIVE | WebSocket connected; otherwise the page polls `GET /api/level` |
@@ -85,7 +107,7 @@ Open `/` on the AP or STA address. The page is served from flash (no cloud, no C
 WebSocket **`/ws`** pushes JSON about **10 times per second**:
 
 ```json
-{"db":42,"min":35,"max":48,"tavg_ms":125,"weight":"A"}
+{"db":42,"min":35,"max":48,"tavg_ms":125,"weight":"A","leds":4,"led_n":28}
 ```
 
 Fallback (curl / if WS is blocked):
@@ -94,7 +116,7 @@ Fallback (curl / if WS is blocked):
 curl http://192.168.10.1/api/level
 ```
 
-I2C polling runs on **core 1**. Wi-Fi, HTTP, and WebSocket run on **core 0**, so a phone in another room should not stall the sensor.
+I2C polling and the LED refresh run on **core 1** (LED at lower priority, and it skips a frame if RMT is still busy). Wi-Fi, HTTP, and WebSocket run on **core 0**, so a phone in another room should not stall the sensor or the bar.
 
 ## Firmware
 
@@ -145,7 +167,7 @@ pio device monitor --port PORT
 
 Replace `PORT` with `COM3`, `/dev/ttyACM0`, `/dev/cu.usbmodem*`, etc. If the port does not appear, hold **BOOT**, tap **RST**, then upload; tap **RST** after it finishes.
 
-The Arduino sketch is unchanged: [`platformio.ini`](platformio.ini) sets `src_dir = firmware/dbmeter`. PlatformIO is pinned to `espressif32@6.10.0` (Arduino-ESP32 **2.0.17**). Arduino IDE instructions below still use Espressif **3.x**. The sketch builds on both. No extra libraries — HTTP/WebSocket uses the ESP-IDF server built into the Arduino core.
+The Arduino sketch is unchanged: [`platformio.ini`](platformio.ini) sets `src_dir = firmware/dbmeter`. PlatformIO is pinned to `espressif32@6.10.0` (Arduino-ESP32 **2.0.17**). Arduino IDE instructions below still use Espressif **3.x**. The sketch builds on both. No extra libraries — HTTP/WebSocket uses the ESP-IDF server built into the Arduino core; the WS2812 path uses the ESP-IDF RMT driver already in that core.
 
 ## How to flash (Arduino IDE, Arduino-ESP32 3.x)
 
@@ -187,6 +209,7 @@ VERSION=0x31 (expected 0x31 Regular MEMS)
 Scratch OK
 Tavg=125 ms  weight=A
 ID=A1B2C3D4
+WS2812: GPIO21 N=28 brightness=48/255 (core 1; missing strip is OK)
 Wi-Fi: start
 Wi-Fi: no STA SSID — starting AP
 Wi-Fi: AP SSID DbMeter-A1B2
@@ -209,8 +232,9 @@ A quiet indoor room is often about **30–50 dBA**; talking nearby **50–70**; 
 | `SCRATCH ... failed` | Bus too fast/long without pull-ups, or a bad connection |
 | No serial text | Wrong USB port, baud not 115200, or CDC On Boot mismatch |
 | `Wi-Fi: STA fail` | Wrong SSID/password, or the AP is out of range |
+| `WS2812: init failed` / `task failed` | RMT channel unavailable — web UI and I2C still run; strip stays dark |
 
 ## Out of scope (later PRs)
 
-- WS2812B × 12 on **GPIO 21** (not USB 19/20, not onboard RGB 48)
 - In-page Wi-Fi settings (use `wifi_secrets.h` / NVS for now)
+- In-page brightness control (compile-time `WS2812_BRIGHTNESS`, default 48)

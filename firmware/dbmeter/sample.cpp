@@ -1,6 +1,7 @@
 #include "sample.h"
 
 #include "dbm.h"
+#include "pins.h"
 
 #include <Arduino.h>
 #include <stdio.h>
@@ -8,18 +9,22 @@
 static portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
 static LevelSample g_sample = {};
 
-// Plan §7: n_on = clamp(round((dB - 30) / 7.5), 0, 12). Integer round of 2x/15.
+static constexpr uint8_t kLedN = static_cast<uint8_t>(WS2812_LED_COUNT);
+static constexpr uint8_t kDbFloor = 30;
+static constexpr uint8_t kDbCeil = 120;
+static constexpr unsigned kDbSpan = 90;  // 120 - 30
+
+// n_on = clamp(round((dB - 30) * N / 90), 0, N). For N=12 this is 7.5 dB/LED.
 static uint8_t leds_from_db(uint8_t db) {
-  if (db <= 30) {
+  if (db <= kDbFloor) {
     return 0;
   }
-  if (db >= 120) {
-    return 12;
+  if (db >= kDbCeil) {
+    return kLedN;
   }
-  const unsigned x = static_cast<unsigned>(db - 30) * 2u;
-  unsigned n = (x + 7u) / 15u;
-  if (n > 12) {
-    n = 12;
+  const unsigned n = (static_cast<unsigned>(db - kDbFloor) * kLedN + kDbSpan / 2u) / kDbSpan;
+  if (n > kLedN) {
+    return kLedN;
   }
   return static_cast<uint8_t>(n);
 }
@@ -57,11 +62,12 @@ int sample_format_json(char* buf, size_t buf_len) {
     return -1;
   }
   const LevelSample s = sample_load();
-  const int n = snprintf(buf, buf_len,
-                         "{\"db\":%u,\"min\":%u,\"max\":%u,\"tavg_ms\":%u,\"weight\":\"%c\"}",
-                         static_cast<unsigned>(s.db), static_cast<unsigned>(s.min_db),
-                         static_cast<unsigned>(s.max_db), static_cast<unsigned>(s.tavg_ms),
-                         s.weight);
+  const int n = snprintf(
+      buf, buf_len,
+      "{\"db\":%u,\"min\":%u,\"max\":%u,\"tavg_ms\":%u,\"weight\":\"%c\",\"leds\":%u,\"led_n\":%u}",
+      static_cast<unsigned>(s.db), static_cast<unsigned>(s.min_db), static_cast<unsigned>(s.max_db),
+      static_cast<unsigned>(s.tavg_ms), s.weight, static_cast<unsigned>(s.leds),
+      static_cast<unsigned>(kLedN));
   if (n < 0 || static_cast<size_t>(n) >= buf_len) {
     return -1;
   }

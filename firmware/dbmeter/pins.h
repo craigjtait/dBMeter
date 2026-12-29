@@ -9,6 +9,18 @@ static constexpr int PIN_I2C_SDA = 8;
 static constexpr int PIN_I2C_SCL = 9;
 static constexpr uint32_t I2C_FREQ_HZ = 100000;
 
-// Reserved for a later PR (not implemented here — no WS2812 in this firmware):
-// static constexpr int PIN_WS2812_DIN = 21;  // RMT; not USB 19/20, not onboard RGB 48
-// static constexpr int PIN_DBM_INT = 10;     // optional open-drain INT, unused in v1
+// WS2812 DIN through SN74AHCT125 (3.3 V → 5 V). Not USB 19/20, not onboard RGB 48.
+static constexpr int PIN_WS2812_DIN = 21;
+
+// Bench strip is 28 LEDs; set to 12 for a shorter bar. Override from
+// platformio.ini with -DWS2812_LED_COUNT=12 (Arduino IDE: change this value).
+#ifndef WS2812_LED_COUNT
+#define WS2812_LED_COUNT 28
+#endif
+
+#if WS2812_LED_COUNT < 1 || WS2812_LED_COUNT > 255
+#error "WS2812_LED_COUNT must be 1..255"
+#endif
+
+// Reserved:
+// static constexpr int PIN_DBM_INT = 10;  // optional open-drain INT, unused in v1

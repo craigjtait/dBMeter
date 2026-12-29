@@ -34,11 +34,11 @@ static const char WEB_PAGE[] = R"html(<!DOCTYPE html>
   .readout { text-align: center; }
   #db { font-size: clamp(5rem, 22vw, 8.5rem); font-weight: 700; line-height: 0.9; font-variant-numeric: tabular-nums; letter-spacing: -0.05em; }
   .unit { margin-top: 0.35rem; color: var(--muted); letter-spacing: 0.2em; font-size: 0.95rem; }
-  .bar { display: grid; grid-template-columns: repeat(12, 1fr); gap: 0.35rem; margin: 1.75rem 0 1.5rem; height: 3.25rem; }
+  .bar { display: grid; grid-template-columns: repeat(28, 1fr); gap: 0.2rem; margin: 1.75rem 0 1.5rem; height: 3.25rem; }
   .seg { border-radius: 0.35rem; background: var(--off); outline: 1px solid #0000; }
-  .seg.on:nth-child(-n+4) { background: var(--g); box-shadow: 0 0 10px #3ee07a66; }
-  .seg.on:nth-child(n+5):nth-child(-n+8) { background: var(--y); box-shadow: 0 0 10px #f0c43a66; }
-  .seg.on:nth-child(n+9) { background: var(--r); box-shadow: 0 0 10px #ff5a4e66; }
+  .seg.g.on { background: var(--g); box-shadow: 0 0 10px #3ee07a66; }
+  .seg.y.on { background: var(--y); box-shadow: 0 0 10px #f0c43a66; }
+  .seg.r.on { background: var(--r); box-shadow: 0 0 10px #ff5a4e66; }
   .minmax { display: flex; justify-content: space-between; gap: 1rem; }
   .stat { flex: 1; background: #0c0e14; border: 1px solid var(--line); border-radius: 0.85rem; padding: 0.85rem 1rem; }
   .stat span { display: block; color: var(--muted); font-size: 0.7rem; letter-spacing: 0.16em; }
@@ -56,7 +56,7 @@ static const char WEB_PAGE[] = R"html(<!DOCTYPE html>
     <div id="db">—</div>
     <div class="unit">dBA</div>
   </div>
-  <div class="bar" id="bar" aria-label="12-segment level bar"></div>
+  <div class="bar" id="bar" aria-label="level bar"></div>
   <div class="minmax">
     <div class="stat"><span>Min</span><strong id="min">—</strong></div>
     <div class="stat"><span>Max</span><strong id="max">—</strong></div>
@@ -75,17 +75,35 @@ static const char WEB_PAGE[] = R"html(<!DOCTYPE html>
   const metaEl = document.getElementById("meta");
   const bar = document.getElementById("bar");
   const segs = [];
-  for (let i = 0; i < 12; i++) {
-    const s = document.createElement("div");
-    s.className = "seg";
-    bar.appendChild(s);
-    segs.push(s);
+
+  function clampInt(v, lo, hi) {
+    v = Number(v);
+    if (!Number.isFinite(v)) return null;
+    v = Math.round(v);
+    if (v < lo || v > hi) return null;
+    return v;
   }
 
-  function ledsFromDb(db) {
-    const n = Math.round((Number(db) - 30) / 7.5);
-    return Math.max(0, Math.min(12, n));
+  function rebuildBar(n) {
+    if (n === segs.length) return;
+    segs.length = 0;
+    while (bar.firstChild) bar.removeChild(bar.firstChild);
+    bar.style.gridTemplateColumns = "repeat(" + n + ", 1fr)";
+    for (let i = 0; i < n; i++) {
+      const s = document.createElement("div");
+      const dbAt = 30 + Math.floor(((i + 1) * 90) / n);
+      s.className = "seg " + (dbAt <= 60 ? "g" : dbAt <= 90 ? "y" : "r");
+      bar.appendChild(s);
+      segs.push(s);
+    }
   }
+
+  function ledsFromDb(db, n) {
+    const x = Math.round((Number(db) - 30) * n / 90);
+    return Math.max(0, Math.min(n, x));
+  }
+
+  rebuildBar(28);
 
   function apply(msg) {
     if (!msg || typeof msg !== "object") return;
@@ -96,8 +114,11 @@ static const char WEB_PAGE[] = R"html(<!DOCTYPE html>
     dbEl.textContent = String(Math.round(db));
     if (Number.isFinite(mn)) minEl.textContent = String(Math.round(mn));
     if (Number.isFinite(mx)) maxEl.textContent = String(Math.round(mx));
-    const n = ledsFromDb(db);
-    for (let i = 0; i < 12; i++) segs[i].classList.toggle("on", i < n);
+    const ledN = clampInt(msg.led_n, 1, 255) || segs.length || 28;
+    rebuildBar(ledN);
+    const fromFw = clampInt(msg.leds, 0, ledN);
+    const n = fromFw == null ? ledsFromDb(db, ledN) : fromFw;
+    for (let i = 0; i < segs.length; i++) segs[i].classList.toggle("on", i < n);
     const tavg = Number.isFinite(Number(msg.tavg_ms)) ? Number(msg.tavg_ms) : 125;
     const w = (typeof msg.weight === "string" && msg.weight.length === 1) ? msg.weight : "A";
     metaEl.textContent = tavg + " ms · " + w + "-weight";

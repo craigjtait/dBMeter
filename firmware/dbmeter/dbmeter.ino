@@ -1,13 +1,14 @@
 #include <Wire.h>
 
 #include "dbm.h"
+#include "led.h"
 #include "pins.h"
 #include "sample.h"
 #include "web.h"
 #include "wifi_net.h"
 
-// Dual-core: I2C/sensor on core 1, Wi-Fi + HTTP/WebSocket on core 0.
-// Not in this PR: WS2812 bar (GPIO 21).
+// Dual-core: I2C/sensor on core 1 (LED bar shares that core at lower
+// priority). Wi-Fi + HTTP/WebSocket on core 0.
 
 static constexpr uint32_t SERIAL_BAUD = 115200;
 static constexpr uint32_t PRINT_INTERVAL_MS = 500;  // ~2 Hz serial, same as bring-up
@@ -102,6 +103,9 @@ void setup() {
     }
   }
 
+  // LED init/task failure must not block Wi-Fi or the web UI.
+  (void)led_start();
+
   (void)wifi_net_start();
   if (!web_start()) {
     Serial.println("Web UI failed to start");
@@ -109,6 +113,6 @@ void setup() {
 }
 
 void loop() {
-  // I2C lives in sensor_task (core 1). HTTP/WS live on core 0.
+  // I2C + LED on core 1. HTTP/WS on core 0.
   delay(1000);
 }
