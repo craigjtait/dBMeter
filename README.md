@@ -54,7 +54,7 @@ Change the compile-time constant. Do not invent a different data pin.
 
 **PlatformIO:** either edit that same `#define`, or add `-DWS2812_LED_COUNT=12` to `build_flags` in [`platformio.ini`](platformio.ini).
 
-The bar maps **30–120 dB** linearly across N LEDs (`round((dB − 30) × N / 90)`). For N = 12 that is 7.5 dB/LED; for N = 28 it is about 3.2 dB/LED. Green / amber / red follow 30–60 / 60–90 / 90–120 dB. A 1 s peak-hold tick is white.
+The bar maps **30–120 dB** linearly across N LEDs (`round((dB − 30) × N / 90)`). For N = 12 that is 7.5 dB/LED; for N = 28 it is about 3.2 dB/LED. Segment colors match the web UI: green `#3ee07a` for 30–60 dB, yellow `#f0c43a` for 60–90, red `#ff5a4e` for 90–120.
 
 ### If the strip is absent or init fails
 

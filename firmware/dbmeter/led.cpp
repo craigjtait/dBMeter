@@ -19,22 +19,25 @@
 
 static constexpr uint8_t kBrightness = static_cast<uint8_t>(WS2812_BRIGHTNESS);
 static constexpr uint8_t kCount = static_cast<uint8_t>(WS2812_LED_COUNT);
-static constexpr uint32_t kPeakHoldMs = 1000;
 static constexpr uint32_t kLedPeriodMs = 40;
 static constexpr UBaseType_t kLedPriority = 4;  // below sensor (6); above idle
 static constexpr uint32_t kLedStack = 4096;
 static constexpr BaseType_t kLedCore = 1;  // with I2C; never core 0 (Wi-Fi)
 
+// Same stops as web_page.h: 30–60 green, 60–90 yellow, 90–120 red.
 static constexpr uint8_t kDbFloor = 30;
 static constexpr uint8_t kDbMidLow = 60;
 static constexpr uint8_t kDbMidHigh = 90;
 static constexpr uint8_t kDbSpan = 90;  // 120 - 30
 
-static uint8_t g_grb[static_cast<unsigned>(kCount) * 3u];
+// web_page.h --g / --y / --r
+static constexpr uint8_t kWebGreen[3] = {0x3e, 0xe0, 0x7a};
+static constexpr uint8_t kWebYellow[3] = {0xf0, 0xc4, 0x3a};
+static constexpr uint8_t kWebRed[3] = {0xff, 0x5a, 0x4e};
+
+static uint8_t g_pix[static_cast<unsigned>(kCount) * 3u];
 static bool g_ok = false;
 static bool g_tx_pending = false;
-static uint8_t g_peak = 0;
-static uint32_t g_peak_ms = 0;
 
 #if ESP_IDF_VERSION_MAJOR >= 5
 #include "driver/rmt_tx.h"
@@ -55,54 +58,47 @@ static constexpr uint16_t kResetTicks = 3200;  // 80 µs latch
 static rmt_item32_t g_items[static_cast<unsigned>(kCount) * 24u + 1u];
 #endif
 
-static void pixel_color(uint8_t i, uint8_t& r, uint8_t& g, uint8_t& b) {
-  // Same bands as the 12-LED plan: 30–60 green, 60–90 amber, 90–120 red.
-  const unsigned db_at =
-      kDbFloor + (static_cast<unsigned>(i) + 1u) * kDbSpan / static_cast<unsigned>(kCount);
-  if (db_at <= kDbMidLow) {
-    r = 0;
-    g = kBrightness;
-    b = 0;
-  } else if (db_at <= kDbMidHigh) {
-    r = kBrightness;
-    g = static_cast<uint8_t>((static_cast<uint16_t>(kBrightness) * 2u) / 3u);
-    b = 0;
-  } else {
-    r = kBrightness;
-    g = 0;
-    b = 0;
-  }
+static uint8_t scale_web(uint8_t c) {
+  return static_cast<uint8_t>((static_cast<uint16_t>(c) * kBrightness) / 255u);
 }
 
-static void fill_grb(uint8_t n_on) {
+// Same formula as web_page.h rebuildBar(): dbAt = 30 + floor((i+1)*90/N).
+static void pixel_color(uint8_t i, uint8_t& r, uint8_t& g, uint8_t& b) {
+  const unsigned db_at =
+      kDbFloor + (static_cast<unsigned>(i) + 1u) * kDbSpan / static_cast<unsigned>(kCount);
+  const uint8_t* rgb = kWebRed;
+  if (db_at <= kDbMidLow) {
+    rgb = kWebGreen;
+  } else if (db_at <= kDbMidHigh) {
+    rgb = kWebYellow;
+  }
+  r = scale_web(rgb[0]);
+  g = scale_web(rgb[1]);
+  b = scale_web(rgb[2]);
+}
+
+// Bench strip: GRB packing lit blue with a green/yellow high end (G/B swap).
+// Send BGR so the web UI green / yellow / red land on the matching diodes.
+static void pack_pixel(uint8_t i, uint8_t r, uint8_t g, uint8_t b) {
+  const unsigned o = static_cast<unsigned>(i) * 3u;
+  g_pix[o + 0u] = b;
+  g_pix[o + 1u] = g;
+  g_pix[o + 2u] = r;
+}
+
+static void fill_pixels(uint8_t n_on) {
   if (n_on > kCount) {
     n_on = kCount;
   }
-
-  const uint32_t now = millis();
-  if (n_on > g_peak) {
-    g_peak = n_on;
-    g_peak_ms = now;
-  } else if ((now - g_peak_ms) >= kPeakHoldMs) {
-    g_peak = n_on;
-    g_peak_ms = now;
-  }
-
-  memset(g_grb, 0, sizeof(g_grb));
+  memset(g_pix, 0, sizeof(g_pix));
   for (uint8_t i = 0; i < kCount; i++) {
-    uint8_t r = 0;
-    uint8_t g = 0;
-    uint8_t b = 0;
     if (i < n_on) {
+      uint8_t r = 0;
+      uint8_t g = 0;
+      uint8_t b = 0;
       pixel_color(i, r, g, b);
-    } else if (g_peak > n_on && i + 1 == g_peak) {
-      r = kBrightness;
-      g = kBrightness;
-      b = kBrightness;
+      pack_pixel(i, r, g, b);
     }
-    g_grb[static_cast<unsigned>(i) * 3u + 0u] = g;
-    g_grb[static_cast<unsigned>(i) * 3u + 1u] = r;
-    g_grb[static_cast<unsigned>(i) * 3u + 2u] = b;
   }
 }
 
@@ -177,7 +173,7 @@ static void rmt_backend_show() {
   }
   rmt_transmit_config_t cfg = {};
   cfg.loop_count = 0;
-  if (rmt_transmit(g_rmt, g_encoder, g_grb, sizeof(g_grb), &cfg) == ESP_OK) {
+  if (rmt_transmit(g_rmt, g_encoder, g_pix, sizeof(g_pix), &cfg) == ESP_OK) {
     g_tx_pending = true;
   }
 }
@@ -215,7 +211,7 @@ static void encode_items() {
   for (unsigned bit = 0; bit < bits; bit++) {
     const unsigned byte_i = bit / 8u;
     const unsigned shift = 7u - (bit % 8u);
-    const bool one = ((g_grb[byte_i] >> shift) & 1u) != 0;
+    const bool one = ((g_pix[byte_i] >> shift) & 1u) != 0;
     rmt_item32_t item = {};
     item.level0 = 1;
     item.duration0 = one ? kT1H : kT0H;
@@ -254,10 +250,9 @@ static void led_task(void* /*arg*/) {
   for (;;) {
     const LevelSample s = sample_load();
     if (!s.ok) {
-      g_peak = 0;
-      memset(g_grb, 0, sizeof(g_grb));
+      memset(g_pix, 0, sizeof(g_pix));
     } else {
-      fill_grb(s.leds);
+      fill_pixels(s.leds);
     }
     rmt_backend_show();
     vTaskDelayUntil(&last, period);
