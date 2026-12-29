@@ -7,8 +7,12 @@
 #include <stdio.h>
 #include <string.h>
 
-// STA join timeout before AP fallback. Declared before wifi_secrets.h.
+// STA join timeout before the next network (or AP fallback). Declared before
+// wifi_secrets.h so a parse error there cannot hide this constant.
 static constexpr uint32_t kStaTimeoutMs = 15000;
+static constexpr size_t kMaxSta = 8;
+static constexpr size_t kSsidLen = 33;
+static constexpr size_t kPassLen = 65;
 
 #if __has_include("wifi_secrets.h")
 #include "wifi_secrets.h"
@@ -21,9 +25,33 @@ static constexpr uint32_t kStaTimeoutMs = 15000;
 #define WIFI_STA_PASSWORD ""
 #endif
 
+// Single-network files (WIFI_STA_SSID / WIFI_STA_PASSWORD) still work when
+// WIFI_STA_LIST is not defined.
+#if defined(WIFI_STA_SSID) && !defined(WIFI_STA_LIST)
+#define WIFI_STA_LIST {WIFI_STA_SSID, WIFI_STA_PASSWORD},
+#endif
+
+struct WifiStaCred {
+  const char* ssid;
+  const char* password;
+};
+
+static const WifiStaCred kFlashSta[] = {
+#ifdef WIFI_STA_LIST
+    WIFI_STA_LIST
+#endif
+    {nullptr, nullptr},
+};
+
+struct StaCredBuf {
+  char ssid[kSsidLen];
+  char pass[kPassLen];
+};
+
 static constexpr const char* kNvsNs = "wifi";
 static constexpr const char* kNvsSsid = "ssid";
 static constexpr const char* kNvsPass = "pass";
+static constexpr const char* kNvsCount = "n";
 static constexpr const char* kMdnsHost = "dbmeter";
 // Not 192.168.4.0/24 — that subnet is already in use on Craig's LAN.
 static constexpr uint8_t kApOctet3 = 10;
@@ -40,6 +68,20 @@ static void copy_bounded(char* dst, size_t dst_len, const char* src) {
     return;
   }
   (void)snprintf(dst, dst_len, "%s", src);
+}
+
+static void wipe_sta_list(StaCredBuf* list, size_t n) {
+  if (list == nullptr) {
+    return;
+  }
+  for (size_t i = 0; i < n; ++i) {
+    memset(list[i].pass, 0, sizeof(list[i].pass));
+  }
+}
+
+static void nvs_slot_keys(size_t i, char* sk, size_t sk_len, char* pk, size_t pk_len) {
+  (void)snprintf(sk, sk_len, "s%u", static_cast<unsigned>(i));
+  (void)snprintf(pk, pk_len, "p%u", static_cast<unsigned>(i));
 }
 
 // One Serial.println + flush so USB CDC actually delivers before Wi-Fi calls
@@ -74,31 +116,112 @@ static void wifi_println_ssid(const char* prefix, const char* ssid) {
   wifi_println(line);
 }
 
-static void load_sta_credentials(char* ssid, size_t ssid_len, char* pass, size_t pass_len) {
-  copy_bounded(ssid, ssid_len, "");
-  copy_bounded(pass, pass_len, "");
+static size_t collect_flash_sta(StaCredBuf* out, size_t max_n) {
+  if (out == nullptr || max_n == 0) {
+    return 0;
+  }
+  size_t n = 0;
+  for (size_t i = 0; kFlashSta[i].ssid != nullptr && n < max_n; ++i) {
+    const char* ssid = kFlashSta[i].ssid;
+    const char* pass = kFlashSta[i].password != nullptr ? kFlashSta[i].password : "";
+    if (ssid[0] == '\0') {
+      continue;
+    }
+    copy_bounded(out[n].ssid, sizeof(out[n].ssid), ssid);
+    copy_bounded(out[n].pass, sizeof(out[n].pass), pass);
+    ++n;
+  }
+  return n;
+}
+
+static void nvs_write_list(Preferences& prefs, const StaCredBuf* list, size_t n) {
+  (void)prefs.putUChar(kNvsCount, static_cast<uint8_t>(n));
+  for (size_t i = 0; i < kMaxSta; ++i) {
+    char sk[4];
+    char pk[4];
+    nvs_slot_keys(i, sk, sizeof(sk), pk, sizeof(pk));
+    if (i < n) {
+      (void)prefs.putString(sk, list[i].ssid);
+      (void)prefs.putString(pk, list[i].pass);
+    } else {
+      (void)prefs.remove(sk);
+      (void)prefs.remove(pk);
+    }
+  }
+  if (n > 0) {
+    (void)prefs.putString(kNvsSsid, list[0].ssid);
+    (void)prefs.putString(kNvsPass, list[0].pass);
+  } else {
+    (void)prefs.putString(kNvsSsid, "");
+    (void)prefs.putString(kNvsPass, "");
+  }
+}
+
+static size_t nvs_read_list(Preferences& prefs, StaCredBuf* out, size_t max_n) {
+  if (out == nullptr || max_n == 0) {
+    return 0;
+  }
+
+  uint8_t stored = prefs.getUChar(kNvsCount, 0);
+  size_t n = stored;
+  if (n > max_n) {
+    n = max_n;
+  }
+
+  size_t got = 0;
+  for (size_t i = 0; i < n; ++i) {
+    char sk[4];
+    char pk[4];
+    nvs_slot_keys(i, sk, sizeof(sk), pk, sizeof(pk));
+    copy_bounded(out[got].ssid, sizeof(out[got].ssid), "");
+    copy_bounded(out[got].pass, sizeof(out[got].pass), "");
+    (void)prefs.getString(sk, out[got].ssid, sizeof(out[got].ssid));
+    (void)prefs.getString(pk, out[got].pass, sizeof(out[got].pass));
+    out[got].ssid[sizeof(out[got].ssid) - 1] = '\0';
+    out[got].pass[sizeof(out[got].pass) - 1] = '\0';
+    if (out[got].ssid[0] != '\0') {
+      ++got;
+    }
+  }
+
+  if (got > 0) {
+    return got;
+  }
+
+  // Firmware that only stored one pair used keys "ssid" / "pass".
+  copy_bounded(out[0].ssid, sizeof(out[0].ssid), "");
+  copy_bounded(out[0].pass, sizeof(out[0].pass), "");
+  (void)prefs.getString(kNvsSsid, out[0].ssid, sizeof(out[0].ssid));
+  (void)prefs.getString(kNvsPass, out[0].pass, sizeof(out[0].pass));
+  out[0].ssid[sizeof(out[0].ssid) - 1] = '\0';
+  out[0].pass[sizeof(out[0].pass) - 1] = '\0';
+  return (out[0].ssid[0] != '\0') ? 1 : 0;
+}
+
+static size_t load_sta_list(StaCredBuf* out, size_t max_n) {
+  if (out == nullptr || max_n == 0) {
+    return 0;
+  }
+
+  const size_t flash_n = collect_flash_sta(out, max_n);
 
   Preferences prefs;
   if (!prefs.begin(kNvsNs, false)) {
     wifi_println("Wi-Fi: NVS open failed");
-    return;
+    return flash_n;
   }
 
   // Compile-time secrets (gitignored wifi_secrets.h) seed NVS so a reflash
   // can set STA without putting a password in the repo.
-  if (WIFI_STA_SSID[0] != '\0') {
-    (void)prefs.putString(kNvsSsid, WIFI_STA_SSID);
-    (void)prefs.putString(kNvsPass, WIFI_STA_PASSWORD);
+  if (flash_n > 0) {
+    nvs_write_list(prefs, out, flash_n);
+    prefs.end();
+    return flash_n;
   }
 
-  const size_t got_ssid = prefs.getString(kNvsSsid, ssid, ssid_len);
-  const size_t got_pass = prefs.getString(kNvsPass, pass, pass_len);
-  (void)got_ssid;
-  (void)got_pass;
+  const size_t nvs_n = nvs_read_list(prefs, out, max_n);
   prefs.end();
-
-  ssid[ssid_len - 1] = '\0';
-  pass[pass_len - 1] = '\0';
+  return nvs_n;
 }
 
 static void fill_ap_ssid(char* ssid, size_t ssid_len) {
@@ -178,18 +301,28 @@ bool wifi_net_start() {
   copy_bounded(g_info.ip, sizeof(g_info.ip), "0.0.0.0");
   wifi_println("Wi-Fi: start");
 
-  char ssid[33];
-  char pass[65];
-  load_sta_credentials(ssid, sizeof(ssid), pass, sizeof(pass));
+  StaCredBuf list[kMaxSta];
+  memset(list, 0, sizeof(list));
+  const size_t n = load_sta_list(list, kMaxSta);
 
-  if (ssid[0] != '\0') {
-    if (start_sta(ssid, pass)) {
-      return true;
-    }
-  } else {
+  bool ok = false;
+  if (n == 0) {
     wifi_println("Wi-Fi: no STA SSID — starting AP");
+    ok = start_ap();
+  } else {
+    for (size_t i = 0; i < n; ++i) {
+      if (start_sta(list[i].ssid, list[i].pass)) {
+        ok = true;
+        break;
+      }
+    }
+    if (!ok) {
+      ok = start_ap();
+    }
   }
-  return start_ap();
+
+  wipe_sta_list(list, n);
+  return ok;
 }
 
 WifiInfo wifi_net_info() {
