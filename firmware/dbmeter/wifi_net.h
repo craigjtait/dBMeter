@@ -10,9 +10,10 @@ struct WifiInfo {
   char ip[16];
 };
 
-// STA if NVS (or wifi_secrets.h) has an SSID; otherwise / on failure, soft-AP
-// "DbMeter-xxxx" at 192.168.10.1 (192.168.10.0/24). Serial.println boot log at
-// 115200: start, STA try/fail, AP SSID, AP IP, mDNS if STA. Never logs the
-// STA password.
+// STA: try each SSID in wifi_secrets.h (or NVS) in list order, 15 s each;
+// join the first that connects. If none connect (or the list is empty),
+// open soft-AP "DbMeter-xxxx" at 192.168.10.1 (192.168.10.0/24).
+// Serial.println boot log at 115200: start, STA try/fail per network,
+// AP SSID, AP IP, mDNS if STA. Never logs the STA password.
 bool wifi_net_start();
 WifiInfo wifi_net_info();

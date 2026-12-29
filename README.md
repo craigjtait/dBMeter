@@ -58,17 +58,17 @@ If NVS has no STA SSID (and you have not added `wifi_secrets.h`), the board star
 
 ### STA (home Wi-Fi)
 
-If an SSID is stored in NVS, the board tries that network for 15 s (`Wi-Fi: STA try …`). On success it prints the STA IP and `Wi-Fi: mDNS dbmeter.local`. On failure it prints `Wi-Fi: STA fail` and falls back to the AP above.
+If one or more SSIDs are stored in NVS (seeded from `wifi_secrets.h`), the board tries each in list order for 15 s (`Wi-Fi: STA try …`). It joins the **first that connects**, then prints the STA IP and `Wi-Fi: mDNS dbmeter.local`. A network that fails prints `Wi-Fi: STA fail` and the next row is tried. If none connect, it falls back to the AP above.
 
-Set the SSID and password **on the device**, not in the repository:
+Set SSIDs and passwords **on the device**, not in the repository:
 
 ```bash
 cp firmware/dbmeter/wifi_secrets.h.example firmware/dbmeter/wifi_secrets.h
 ```
 
-Edit `WIFI_STA_SSID` and `WIFI_STA_PASSWORD` (keep the leading `#` on both `#define` lines), then flash. Those values are copied into NVS on boot. `wifi_secrets.h` is gitignored — do not commit it.
+Edit `WIFI_STA_LIST` — an array of `{ssid, password}` rows, first-available order, up to 8 used. Keep the trailing comma on each row. Replace the `YOUR_SSID_*` / `YOUR_PASSWORD_*` placeholders; delete unused rows or leave `ssid` as `""` to skip. Then flash. The list is copied into NVS on boot. `wifi_secrets.h` is gitignored — do not commit it.
 
-A later flash **without** `wifi_secrets.h` still uses whatever is already in NVS. To go back to AP-only, erase flash (`pio run -t erase`) or overwrite NVS with empty secrets (SSID `""`).
+A later flash **without** `wifi_secrets.h` still uses whatever list is already in NVS. To go back to AP-only, erase flash (`pio run -t erase`) or overwrite NVS with empty secrets (SSID `""`).
 
 ## Web UI — what the page shows
 
@@ -196,7 +196,7 @@ VERSION=0x31 ID=A1B2C3D4 dB=42 min=35 max=48
 VERSION=0x31 ID=A1B2C3D4 dB=43 min=35 max=49
 ```
 
-STA success looks like `Wi-Fi: start` then `Wi-Fi: STA try …`, `Wi-Fi: STA IP …`, `Wi-Fi: mDNS dbmeter.local`. STA fail is `Wi-Fi: STA fail` then the AP SSID/IP lines above.
+STA success looks like `Wi-Fi: start` then `Wi-Fi: STA try …` for each listed network until one joins, then `Wi-Fi: STA IP …`, `Wi-Fi: mDNS dbmeter.local`. Each miss is `Wi-Fi: STA fail`; if none join, the AP SSID/IP lines above follow.
 
 Lines with `VERSION`, `ID`, `dB`, `min`, `max` still repeat at about **2 Hz**. `ID` is the module’s 32-bit unique ID (registers 0x01–0x04). `dB` is integer A-weighted SPL over the last 125 ms. Serial never prints the STA password.
 
