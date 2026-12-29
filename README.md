@@ -64,7 +64,7 @@ The OLED shares **GPIO 8 / 9** with the meter (addresses 0x3C vs 0x48). Left-hea
 
 ### OLED (SSID, IP, live dB)
 
-When the panel ACKs at **0x3C** (or **0x3D**), firmware inits it as **128×64** (multiplex 64, COM 0x12) using **page addressing** — not SSD1306 horizontal windows `0x21`/`0x22`, which some DIY0141 clones NACK, leaving GDDRAM as random power-on pixels. The top two 8-pixel rows show the **established STA SSID** (sanitized printable ASCII, truncated to 16 characters; CR/LF stripped) and the **STA IP**, or the AP SSID and **192.168.10.1** if STA is not connected. The rest of the 128×64 screen is the live integer dBA. The firmware never sends a password to the display or to serial. A panel that ACKs is not abandoned: init commands are sent one at a time and a NACK on one opcode does not skip the rest.
+When the panel ACKs at **0x3C** (or **0x3D**), firmware inits it as **128×64** (multiplex 64, COM 0x12) using **page addressing** — not SSD1306 horizontal windows `0x21`/`0x22`, which some DIY0141 clones NACK, leaving GDDRAM as random power-on pixels. The top of the panel shows the **established STA SSID** (sanitized printable ASCII, truncated to 16 characters; CR/LF stripped) and the **STA IP**, or the AP SSID and **192.168.10.1** if STA is not connected, in **2×2 filled 8-pixel glyphs** (brighter without raising global SSD1306 contrast). The rest of the 128×64 screen is the live integer dBA (unchanged 3× digits). The firmware never sends a password to the display or to serial. A panel that ACKs is not abandoned: init commands are sent one at a time and a NACK on one opcode does not skip the rest.
 
 ### If the OLED is absent or init fails
 

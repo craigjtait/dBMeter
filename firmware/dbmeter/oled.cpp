@@ -268,7 +268,9 @@ static void fb_pixel(int x, int y) {
   g_fb[idx] = static_cast<uint8_t>(g_fb[idx] | (1u << (static_cast<unsigned>(y) & 7u)));
 }
 
-static void draw_char(int x, int y, unsigned char ch, int scale) {
+// fill: stamp a 2×2 block per font pixel so SSID/IP read brighter without
+// a global SSD1306 contrast change (that would also blow out the dB number).
+static void draw_char(int x, int y, unsigned char ch, int scale, bool fill) {
   if (scale < 1) {
     scale = 1;
   }
@@ -284,20 +286,27 @@ static void draw_char(int x, int y, unsigned char ch, int scale) {
       }
       for (int dy = 0; dy < scale; ++dy) {
         for (int dx = 0; dx < scale; ++dx) {
-          fb_pixel(x + col * scale + dx, y + row * scale + dy);
+          const int px = x + col * scale + dx;
+          const int py = y + row * scale + dy;
+          fb_pixel(px, py);
+          if (fill) {
+            fb_pixel(px + 1, py);
+            fb_pixel(px, py + 1);
+            fb_pixel(px + 1, py + 1);
+          }
         }
       }
     }
   }
 }
 
-static void draw_text(int x, int y, const char* s, int scale) {
+static void draw_text(int x, int y, const char* s, int scale, bool fill) {
   if (s == nullptr) {
     return;
   }
   int cx = x;
   for (size_t i = 0; s[i] != '\0'; ++i) {
-    draw_char(cx, y, static_cast<unsigned char>(s[i]), scale);
+    draw_char(cx, y, static_cast<unsigned char>(s[i]), scale, fill);
     cx += 8 * scale;
     if (cx >= OLED_WIDTH) {
       break;
@@ -318,8 +327,9 @@ static size_t text_width(const char* s, int scale) {
 
 static void compose_frame(const char* ssid, const char* ip, bool db_ok, unsigned db) {
   fb_clear();
-  draw_text(0, 0, ssid, 1);
-  draw_text(0, 8, ip, 1);
+  // 2×2-filled 8px glyphs; IP at y=9 so the extra row does not collide.
+  draw_text(0, 0, ssid, 1, true);
+  draw_text(0, 9, ip, 1, true);
 
   char db_buf[8];
   if (db_ok) {
@@ -330,11 +340,11 @@ static void compose_frame(const char* ssid, const char* ip, bool db_ok, unsigned
   const int scale = 3;
   const size_t w = text_width(db_buf, scale);
   const int x = (OLED_WIDTH - static_cast<int>(w)) / 2;
-  draw_text(x < 0 ? 0 : x, 22, db_buf, scale);
+  draw_text(x < 0 ? 0 : x, 22, db_buf, scale, false);
   const char* unit = "dBA";
   const size_t uw = text_width(unit, 1);
   const int ux = (OLED_WIDTH - static_cast<int>(uw)) / 2;
-  draw_text(ux < 0 ? 0 : ux, 54, unit, 1);
+  draw_text(ux < 0 ? 0 : ux, 54, unit, 1, false);
 }
 
 static bool send_init_cmds() {
