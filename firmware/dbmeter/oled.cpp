@@ -122,17 +122,21 @@ static const uint8_t kFont[95][8] = {
     {0x6E, 0x3B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},  // ~
 };
 
+// Page addressing (SSD1306 reset default). Do not use 0x20/0x21/0x22 —
+// SH1106 clones NACK or treat those bytes as extra commands, which aborted
+// init while GDDRAM stayed at power-on garbage.
+// 128×64: multiplex 0x3F (64 rows), COM pins 0x12. 128×32 would be 0x1F / 0x02.
 static const uint8_t kInitCmds[] = {
     0xAE,        // display off
     0xD5, 0x80,  // clock
-    0xA8, 0x3F,  // multiplex 64
+    0xA8, 0x3F,  // multiplex 64 → 128×64
     0xD3, 0x00,  // offset
     0x40,        // start line
-    0x8D, 0x14,  // charge pump (internal)
-    0x20, 0x00,  // horizontal addressing
+    0x8D, 0x14,  // SSD1306 charge pump
+    0xAD, 0x8B,  // SH1106 DC-DC (ignored by SSD1306)
     0xA1,        // segment remap
     0xC8,        // COM scan dec
-    0xDA, 0x12,  // COM pins, 128x64
+    0xDA, 0x12,  // COM pins, 128×64
     0x81, 0xCF,  // contrast
     0xD9, 0xF1,  // precharge
     0xDB, 0x40,  // VCOM
@@ -174,33 +178,38 @@ static bool probe_addr(uint8_t addr) {
   return Wire.endTransmission() == 0;
 }
 
-static bool send_cmd_buf(const uint8_t* cmds, size_t n) {
-  if (cmds == nullptr || n == 0) {
-    return false;
+// Always endTransmission after beginTransmission so Wire's HAL lock is released.
+static uint8_t oled_txn(const uint8_t* bytes, size_t n) {
+  Wire.beginTransmission(g_addr);
+  size_t wrote = 0;
+  if (bytes != nullptr && n > 0) {
+    wrote = Wire.write(bytes, n);
   }
-  size_t off = 0;
-  while (off < n) {
-    size_t chunk = n - off;
-    if (chunk > kDataChunk) {
-      chunk = kDataChunk;
-    }
-    Wire.beginTransmission(g_addr);
-    if (Wire.write(static_cast<uint8_t>(0x00)) != 1) {
-      return false;
-    }
-    if (Wire.write(cmds + off, chunk) != chunk) {
-      return false;
-    }
-    if (Wire.endTransmission() != 0) {
-      return false;
-    }
-    off += chunk;
+  const uint8_t err = Wire.endTransmission();
+  if (err != 0) {
+    return err;
   }
-  return true;
+  return (wrote == n) ? 0 : 4;
+}
+
+static bool oled_cmd(uint8_t c) {
+  const uint8_t buf[2] = {0x00, c};
+  return oled_txn(buf, sizeof(buf)) == 0;
+}
+
+static bool oled_cmd2(uint8_t c, uint8_t a) {
+  const uint8_t buf[3] = {0x00, c, a};
+  if (oled_txn(buf, sizeof(buf)) == 0) {
+    return true;
+  }
+  return oled_cmd(c) && oled_cmd(a);
 }
 
 static bool send_data(const uint8_t* data, size_t n) {
-  if (data == nullptr && n != 0) {
+  if (n == 0) {
+    return true;
+  }
+  if (data == nullptr) {
     return false;
   }
   size_t off = 0;
@@ -209,27 +218,38 @@ static bool send_data(const uint8_t* data, size_t n) {
     if (chunk > kDataChunk) {
       chunk = kDataChunk;
     }
-    Wire.beginTransmission(g_addr);
-    if (Wire.write(static_cast<uint8_t>(0x40)) != 1) {
-      return false;
-    }
-    if (Wire.write(data + off, chunk) != chunk) {
-      return false;
-    }
-    if (Wire.endTransmission() != 0) {
-      return false;
+    uint8_t buf[1 + kDataChunk];
+    buf[0] = 0x40;
+    memcpy(buf + 1, data + off, chunk);
+    if (oled_txn(buf, chunk + 1) != 0) {
+      for (size_t i = 0; i < chunk; ++i) {
+        const uint8_t one[2] = {0x40, data[off + i]};
+        if (oled_txn(one, 2) != 0) {
+          return false;
+        }
+      }
     }
     off += chunk;
   }
   return true;
 }
 
+// Page addressing: set page + column, then 128 bytes. Works on SSD1306 and
+// SH1106 (no 0x21/0x22 window). Column 0 is correct for 0.96" SSD1306.
 static bool flush_fb() {
-  static const uint8_t kWindow[] = {0x21, 0x00, 0x7F, 0x22, 0x00, 0x07};
-  if (!send_cmd_buf(kWindow, sizeof(kWindow))) {
-    return false;
+  for (uint8_t page = 0; page < 8; ++page) {
+    if (!oled_cmd(static_cast<uint8_t>(0xB0 | page))) {
+      return false;
+    }
+    if (!oled_cmd(0x00) || !oled_cmd(0x10)) {
+      return false;
+    }
+    if (!send_data(g_fb + static_cast<size_t>(page) * static_cast<size_t>(OLED_WIDTH),
+                   static_cast<size_t>(OLED_WIDTH))) {
+      return false;
+    }
   }
-  return send_data(g_fb, sizeof(g_fb));
+  return true;
 }
 
 static void fb_clear() {
@@ -317,12 +337,49 @@ static void compose_frame(const char* ssid, const char* ip, bool db_ok, unsigned
   draw_text(ux < 0 ? 0 : ux, 54, unit, 1);
 }
 
-static bool oled_hw_init() {
-  if (!send_cmd_buf(kInitCmds, sizeof(kInitCmds))) {
-    return false;
+static bool send_init_cmds() {
+  size_t i = 0;
+  const size_t n = sizeof(kInitCmds);
+  bool any_ack = false;
+  while (i < n) {
+    const uint8_t c = kInitCmds[i];
+    const bool two_byte = (c == 0xD5 || c == 0xA8 || c == 0xD3 || c == 0x8D || c == 0xAD ||
+                           c == 0xDA || c == 0x81 || c == 0xD9 || c == 0xDB);
+    bool ok = false;
+    if (two_byte && i + 1 < n) {
+      ok = oled_cmd2(c, kInitCmds[i + 1]);
+      i += 2;
+    } else {
+      ok = oled_cmd(c);
+      i += 1;
+    }
+    if (ok) {
+      any_ack = true;
+    } else {
+      Serial.printf("OLED: cmd 0x%02X NACK — continuing\n", static_cast<unsigned>(c));
+    }
   }
+  return any_ack;
+}
+
+static bool oled_hw_init() {
+  const uint16_t prev_to = Wire.getTimeOut();
+  Wire.setTimeOut(100);
+
+  // Probe already found the panel. Send init one command at a time so a
+  // NACK on a clone-specific opcode cannot abort the rest.
+  (void)send_init_cmds();
+  delay(10);
   fb_clear();
-  return flush_fb();
+  const bool cleared = flush_fb();
+  if (!cleared) {
+    Serial.println("OLED: GDDRAM write failed once — retrying page flush");
+    (void)flush_fb();
+  }
+
+  Wire.setTimeOut(prev_to);
+  // Address ACKed at probe; do not give up. Task will keep flushing.
+  return true;
 }
 
 static void oled_task(void* /*arg*/) {
@@ -355,7 +412,10 @@ static void oled_task(void* /*arg*/) {
       bool flushed = false;
       {
         I2cGuard lock;
+        const uint16_t prev_to = Wire.getTimeOut();
+        Wire.setTimeOut(100);
         flushed = flush_fb();
+        Wire.setTimeOut(prev_to);
       }
       if (!flushed) {
         fails += 1;
@@ -401,14 +461,9 @@ bool oled_start() {
   }
   g_addr = found;
 
-  bool inited = false;
   {
     I2cGuard lock;
-    inited = oled_hw_init();
-  }
-  if (!inited) {
-    Serial.println("OLED: init failed — continuing without display");
-    return false;
+    (void)oled_hw_init();
   }
 
   const BaseType_t created = xTaskCreatePinnedToCore(
@@ -419,7 +474,7 @@ bool oled_start() {
   }
 
   g_ok = true;
-  Serial.printf("OLED: SSD1306 128x64 @ 0x%02X  SDA=GPIO%d SCL=GPIO%d (missing panel is OK)\n",
+  Serial.printf("OLED: SSD1306 128x64 @ 0x%02X  SDA=GPIO%d SCL=GPIO%d (page mode; missing panel is OK)\n",
                 static_cast<unsigned>(g_addr), PIN_I2C_SDA, PIN_I2C_SCL);
   return true;
 }
