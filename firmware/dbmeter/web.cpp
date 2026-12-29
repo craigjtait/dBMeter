@@ -17,7 +17,7 @@
 
 static constexpr int kMaxWsClients = 4;
 static constexpr uint32_t kPushPeriodMs = 100;  // 10 Hz
-static constexpr size_t kJsonBuf = 96;
+static constexpr size_t kJsonBuf = 128;
 static constexpr size_t kMaxClientFrame = 64;
 
 static httpd_handle_t g_httpd = nullptr;
@@ -202,7 +202,7 @@ bool web_start() {
   config.lru_purge_enable = true;
   config.max_open_sockets = 7;
   config.stack_size = 8192;
-  config.core_id = 0;  // Wi-Fi / lwIP core; I2C stays on core 1
+  config.core_id = 0;  // Wi-Fi / lwIP core; I2C + LED stay on core 1
   config.task_priority = 5;
 
   if (httpd_start(&g_httpd, &config) != ESP_OK) {
