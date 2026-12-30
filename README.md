@@ -65,7 +65,21 @@ The OLED shares **GPIO 8 / 9** with the meter (addresses 0x3C vs 0x48). Left-hea
 
 ### OLED (SSID, IP, live dB)
 
-When the panel ACKs at **0x3C** (or **0x3D**), firmware inits it as **SSD1309 / CH1116-class 128×64**: unlock `0xFD 0x12`, multiplex 64, COM 0x12, clock `0xA0`, VCOMH `0x34`, **contrast `0xFF`**, charge pump `0x8D 0x14`, DC-DC/IREF `0xAD 0x8B`, GPIO high `0xDC 0x03` (boost enable; reset default is GPIO low), then **display ON** `0xAF`. No window commands `0x20`/`0x21`/`0x22`. Writes use **page addressing** (`0xB0` + column). On boot the glass should **flash full white** (`0xA5` all-pixels-on) then show the UI (`0xA4` RAM, remap `0xA1`/`0xC8`, normal `0xA6`). The top of the panel shows the **established STA SSID** (sanitized printable ASCII, truncated to 16 characters; CR/LF stripped) and the **STA IP**, or the AP SSID and **192.168.10.1** if STA is not connected, in **2×2 filled 8-pixel glyphs**. The rest of the 128×64 screen is the live integer dBA (unchanged 3× digits). The firmware never sends a password to the display or to serial. A panel that ACKs is not abandoned: init commands are sent one at a time and a NACK on one opcode does not skip the rest.
+When the panel ACKs at **0x3C** (or **0x3D**), firmware inits it as **SSD1309 / CH1116-class 128×64**: unlock `0xFD 0x12`, multiplex 64, COM 0x12, clock `0xA0`, **contrast `0xFF`**, charge pump `0x8D 0x14`, DC-DC/IREF `0xAD 0x8B`, GPIO high `0xDC 0x03`, then **display ON** `0xAF` and a **~400 ms** settle. Analog timings also include 5V/EXTERNALVCC precharge `0xD9 0x22` and VCOMH `0xDB 0x40` — that is **software only**; OLED **VCC stays 3.3 V**. No window commands `0x20`/`0x21`/`0x22`. Writes use **page addressing** (`0xB0` + column). On boot the glass should flash white through `0xA5` (remap `0xA1`/`0xC8` then `0xA0`/`0xC0`), invert `0xA7`+`0xA5`, and all-FF RAM, then the UI (`0xA4`, `0xA6`, `0xA1`/`0xC8`). The top of the panel shows the **established STA SSID** (sanitized printable ASCII, truncated to 16 characters; CR/LF stripped) and the **STA IP**, or the AP SSID and **192.168.10.1** if STA is not connected, in **2×2 filled 8-pixel glyphs**. The rest of the 128×64 screen is the live integer dBA (unchanged 3× digits). The firmware never sends a password to the display or to serial. A panel that ACKs is not abandoned: init commands are sent one at a time and a NACK on one opcode does not skip the rest.
+
+### OLED still black after all-pixels-on
+
+`0xA5` ignores GDDRAM. If serial prints the all-pixels-on lines and the glass stays **fully black**, analog/VCC is off — firmware cannot create the ~12 V panel rail.
+
+**Do not** feed **5 V** into OLED **VCC** on this bus. 4-pin modules pull SDA/SCL up to VCC; 5 V there would overvoltage the **ESP32-S3** (not 5 V-tolerant) and the **3.3 V meter**. Keep OLED VCC on DevKit **3V3**. Listings that say “3.3 V/5 V” are about the module alone, not this shared bus.
+
+Bench checks:
+
+1. **VCC pin voltage** — meter OLED **VCC** to OLED **GND**. Expect **~3.3 V**. 0 V means a bad crimp or the wrong pin. ~5 V means it is on the 5 V rail — **unplug VCC** and move it to **3V3**.
+2. **3.3 V vs 5 V** — OLED VCC must be DevKit **3V3**, not **5V** / **VBUS**. A 2.42" boost that “wants 5 V” is not usable here without a **3.3 V I2C** path (this 4-pin board does not have one).
+3. **GND** — OLED GND, ESP32 GND, and meter GND are common. A floating OLED GND can ACK oddly or stay dark.
+4. **Polarity** — silkscreen is often **GND, VCC, SCL, SDA**. Do not assume pin 1 is VCC. Swapped VCC/GND can kill the panel. ACK at **0x3C** means SDA/SCL are at least on the bus.
+5. **3V3 under load** — a 2.42" panel can draw **20–40 mA** at full white. If 3V3 sags hard, the boost never starts. USB **3V3** should hold; a weak regulator will not.
 
 ### If the OLED is absent or init fails
 
@@ -240,7 +254,11 @@ Wi-Fi: no STA SSID — starting AP
 Wi-Fi: AP SSID DbMeter-A1B2
 Wi-Fi: AP IP 192.168.10.1
 OLED: SSD1309 128x64 @ 0x3C  SDA=GPIO8 SCL=GPIO9 (page mode; missing panel is OK)
-OLED: all-pixels-on (glass should flash white)
+OLED: all-pixels-on A1/C8 (glass should flash white)
+OLED: all-pixels-on remap A0/C0
+OLED: invert all-pixels-on (A7+A5)
+OLED: all-FF RAM (glass should be white)
+OLED: analog/VCC if glass stayed black — measure OLED VCC; keep 3.3V (do not put 5V VCC on this shared I2C bus)
 HTTP: /  /api/level  /ws  (10 Hz JSON)
 VERSION=0x31 ID=A1B2C3D4 dB=42 min=35 max=48
 VERSION=0x31 ID=A1B2C3D4 dB=43 min=35 max=49

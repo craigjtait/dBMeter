@@ -138,10 +138,13 @@ static const uint8_t kInitCmds[] = {
     0xC8,        // COM scan dec
     0xDA, 0x12,  // COM pins, 128×64
     0x81, 0xFF,  // contrast max (black panel; global, but must be visible)
-    0xD9, 0xF1,  // precharge
+    0xD9, 0xF1,  // precharge (3.3 V switch-cap)
     0xDB, 0x34,  // VCOMH (SSD1309)
-    0x8D, 0x14,  // SSD1306-style charge pump (no-op or pump enable on clones)
+    0xD9, 0x22,  // 5V/EXTERNALVCC precharge (software only; VCC stays 3.3 V)
+    0xDB, 0x40,  // 5V-style VCOMH
+    0x8D, 0x14,  // SSD1306-style charge pump (keep enabled at 3.3 V)
     0xAD, 0x8B,  // CH1116/SH1106 DC-DC / IREF enable
+    0x32,        // CH1116 pump voltage (8 V class)
     0xDC, 0x03,  // SSD1309 GPIO output HIGH (external VCC/boost enable)
     0xA4,        // resume RAM
     0xA6,        // normal (not invert) for the SSID/IP/dB UI
@@ -377,9 +380,18 @@ static void oled_bus_timeout(uint16_t ms) {
   Wire.setTimeOut(ms);
 }
 
+static void oled_reenable_analog() {
+  (void)oled_cmd(0xAF);
+  (void)oled_cmd2(0x81, 0xFF);
+  (void)oled_cmd2(0x8D, 0x14);
+  (void)oled_cmd2(0xAD, 0x8B);
+  (void)oled_cmd(0x32);
+  (void)oled_cmd2(0xDC, 0x03);
+}
+
 // Probe already found the panel. Commands one at a time so a NACK on a
 // clone-specific opcode cannot abort the rest. Do not hold I2cGuard across
-// the booster-settle / all-pixels-on delays (sensor task is already running).
+// booster-settle delays (sensor task is already running).
 static void oled_hw_init() {
   const uint16_t prev_to = Wire.getTimeOut();
   {
@@ -387,24 +399,63 @@ static void oled_hw_init() {
     oled_bus_timeout(100);
     (void)send_init_cmds();
   }
-  delay(100);  // charge pump / GPIO boost settle; bus free for the meter
+  delay(400);  // longer settle after display ON; bus free for the meter
 
   {
     I2cGuard lock;
     oled_bus_timeout(100);
-    (void)oled_cmd(0xAF);  // display ON again after VCC rise
-    (void)oled_cmd2(0x81, 0xFF);
-    (void)oled_cmd(0xA5);  // entire display ON (ignore RAM) — boot flash
+    oled_reenable_analog();
+    (void)oled_cmd(0xA1);
+    (void)oled_cmd(0xC8);
+    (void)oled_cmd(0xA6);
+    (void)oled_cmd(0xA5);
   }
-  Serial.println("OLED: all-pixels-on (glass should flash white)");
-  delay(200);
+  Serial.println("OLED: all-pixels-on A1/C8 (glass should flash white)");
+  delay(400);
 
   {
     I2cGuard lock;
     oled_bus_timeout(100);
-    (void)oled_cmd(0xA4);  // back to RAM
-    (void)oled_cmd(0xA6);  // normal, not invert
-    (void)oled_cmd(0xA1);  // remap (upright)
+    (void)oled_cmd(0xA0);  // alternate COM/segment remap
+    (void)oled_cmd(0xC0);
+    (void)oled_cmd2(0xDA, 0x12);
+    (void)oled_cmd(0xA6);
+    (void)oled_cmd(0xA5);
+    (void)oled_cmd(0xAF);
+  }
+  Serial.println("OLED: all-pixels-on remap A0/C0");
+  delay(400);
+
+  {
+    I2cGuard lock;
+    oled_bus_timeout(100);
+    (void)oled_cmd(0xA7);  // invert; with 0xA5 this can look white or black
+    (void)oled_cmd(0xA5);
+    (void)oled_cmd(0xAF);
+  }
+  Serial.println("OLED: invert all-pixels-on (A7+A5)");
+  delay(400);
+
+  {
+    I2cGuard lock;
+    oled_bus_timeout(100);
+    (void)oled_cmd(0xA4);
+    (void)oled_cmd(0xA6);
+    (void)oled_cmd(0xA1);
+    (void)oled_cmd(0xC8);
+    (void)oled_cmd(0xAF);
+    memset(g_fb, 0xFF, sizeof(g_fb));
+    (void)flush_fb();
+  }
+  Serial.println("OLED: all-FF RAM (glass should be white)");
+  delay(300);
+
+  {
+    I2cGuard lock;
+    oled_bus_timeout(100);
+    (void)oled_cmd(0xA4);
+    (void)oled_cmd(0xA6);
+    (void)oled_cmd(0xA1);
     (void)oled_cmd(0xC8);
     (void)oled_cmd(0xAF);
     fb_clear();
@@ -416,6 +467,8 @@ static void oled_hw_init() {
     (void)oled_cmd(0xAF);
     Wire.setTimeOut(prev_to);
   }
+  Serial.println(
+      "OLED: analog/VCC if glass stayed black — measure OLED VCC; keep 3.3V (do not put 5V VCC on this shared I2C bus)");
 }
 
 static void oled_task(void* /*arg*/) {
