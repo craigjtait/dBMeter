@@ -65,11 +65,11 @@ The OLED shares **GPIO 8 / 9** with the meter (addresses 0x3C vs 0x48). Left-hea
 
 ### OLED (SSID, IP, live dB)
 
-When the panel ACKs at **0x3C** (or **0x3D**), firmware inits it as **SSD1309 / CH1116-class 128×64**: unlock `0xFD 0x12`, multiplex 64, COM 0x12, clock `0xA0`, **contrast `0xFF`**, charge pump `0x8D 0x14`, DC-DC/IREF `0xAD 0x8B`, GPIO high `0xDC 0x03`, then **display ON** `0xAF` and a **~400 ms** settle. Analog timings also include 5V/EXTERNALVCC precharge `0xD9 0x22` and VCOMH `0xDB 0x40` — that is **software only**; OLED **VCC stays 3.3 V**. No window commands `0x20`/`0x21`/`0x22`. Writes use **page addressing** (`0xB0` + column). On boot the glass should flash white through `0xA5` (remap `0xA1`/`0xC8` then `0xA0`/`0xC0`), invert `0xA7`+`0xA5`, and all-FF RAM, then the UI (`0xA4`, `0xA6`, `0xA1`/`0xC8`). The top of the panel shows the **established STA SSID** (sanitized printable ASCII, truncated to 16 characters; CR/LF stripped) and the **STA IP**, or the AP SSID and **192.168.10.1** if STA is not connected, in a **proportional Inter** face (12 px SemiBold, 4× antialiased then thresholded — not 5×7/8×8 block). The rest of the 128×64 screen is the live integer dBA in **Inter Bold 32 px**, with a small **dBA** label. The firmware never sends a password to the display or to serial. A panel that ACKs is not abandoned: init commands are sent one at a time and a NACK on one opcode does not skip the rest.
+When the panel ACKs at **0x3C** (or **0x3D**), firmware runs **U8g2** `SSD1309 128×64 NONAME0` on the shared Wire bus (SDA GPIO **8**, SCL GPIO **9**, 100 kHz). SSID and IP use **helvB10**; the live integer dB uses **logisoso28**; **dBA** is helvR08. The STA SSID is sanitized printable ASCII, truncated to 16 characters (CR/LF stripped) — **never a password**. STA IP if connected, else **192.168.10.1**. The firmware never sends a password to the display or to serial. `Wire` is mutexed so U8g2 cannot interleave with meter reads.
 
-### OLED still black after all-pixels-on
+### OLED still black after U8g2 init
 
-`0xA5` ignores GDDRAM. If serial prints the all-pixels-on lines and the glass stays **fully black**, analog/VCC is off — firmware cannot create the ~12 V panel rail.
+If serial prints `OLED: SSD1309 128x64 U8g2 @ 0x3C` (or `0x3D`) and the glass stays **fully black**, analog/VCC is off — firmware cannot create the ~12 V panel rail.
 
 **Do not** feed **5 V** into OLED **VCC** on this bus. 4-pin modules pull SDA/SCL up to VCC; 5 V there would overvoltage the **ESP32-S3** (not 5 V-tolerant) and the **3.3 V meter**. Keep OLED VCC on DevKit **3V3**. Listings that say “3.3 V/5 V” are about the module alone, not this shared bus.
 
@@ -206,7 +206,7 @@ pio device monitor --port PORT
 
 Replace `PORT` with `COM3`, `/dev/ttyACM0`, `/dev/cu.usbmodem*`, etc. If the port does not appear, hold **BOOT**, tap **RST**, then upload; tap **RST** after it finishes.
 
-The Arduino sketch is unchanged: [`platformio.ini`](platformio.ini) sets `src_dir = firmware/dbmeter`. PlatformIO is pinned to `espressif32@6.10.0` (Arduino-ESP32 **2.0.17**). Arduino IDE instructions below still use Espressif **3.x**. The sketch builds on both. No extra libraries — HTTP/WebSocket uses the ESP-IDF server built into the Arduino core; the WS2812 path uses the ESP-IDF RMT driver already in that core; the OLED is a thin SSD1309 driver in this repo.
+The Arduino sketch is unchanged: [`platformio.ini`](platformio.ini) sets `src_dir = firmware/dbmeter`. PlatformIO is pinned to `espressif32@6.10.0` (Arduino-ESP32 **2.0.17**) and pulls **olikraus/U8g2@2.36.18**. Arduino IDE instructions below still use Espressif **3.x**. Install **U8g2** by olikraus from Library Manager for Arduino IDE. HTTP/WebSocket uses the ESP-IDF server in the Arduino core; the WS2812 path uses the ESP-IDF RMT driver.
 
 ## How to flash (Arduino IDE, Arduino-ESP32 3.x)
 
@@ -216,13 +216,14 @@ The Arduino sketch is unchanged: [`platformio.ini`](platformio.ini) sets `src_di
    `https://espressif.github.io/arduino-esp32/package_esp32_index.json`
 
 3. **Boards Manager**: install **esp32 by Espressif Systems**, version **3.x** (not 2.x).
-4. **Tools** menu:
+4. **Library Manager**: install **U8g2** by olikraus (same library as `olikraus/U8g2` in PlatformIO).
+5. **Tools** menu:
    - Board: **ESP32S3 Dev Module**
    - USB CDC On Boot: **Enabled** if you use the native **USB** port; **Disabled** if you use the **UART** USB-serial port
    - Port: the board’s COM / `/dev/ttyACM*` / `/dev/cu.usb*`
    - Upload Speed: 921600 (or 460800 if uploads fail)
-5. **File → Open** `firmware/dbmeter/dbmeter.ino`.
-6. Click **Upload**. If the port does not appear, hold **BOOT**, tap **RST**, then upload; tap **RST** again after it finishes.
+6. **File → Open** `firmware/dbmeter/dbmeter.ino`.
+7. Click **Upload**. If the port does not appear, hold **BOOT**, tap **RST**, then upload; tap **RST** again after it finishes.
 
 Arduino CLI equivalent:
 
@@ -253,12 +254,7 @@ Wi-Fi: start
 Wi-Fi: no STA SSID — starting AP
 Wi-Fi: AP SSID DbMeter-A1B2
 Wi-Fi: AP IP 192.168.10.1
-OLED: SSD1309 128x64 @ 0x3C  SDA=GPIO8 SCL=GPIO9 (page mode; missing panel is OK)
-OLED: all-pixels-on A1/C8 (glass should flash white)
-OLED: all-pixels-on remap A0/C0
-OLED: invert all-pixels-on (A7+A5)
-OLED: all-FF RAM (glass should be white)
-OLED: analog/VCC if glass stayed black — measure OLED VCC; keep 3.3V (do not put 5V VCC on this shared I2C bus)
+OLED: SSD1309 128x64 U8g2 @ 0x3C  SDA=GPIO8 SCL=GPIO9 (missing panel is OK)
 HTTP: /  /api/level  /ws  (10 Hz JSON)
 VERSION=0x31 ID=A1B2C3D4 dB=42 min=35 max=48
 VERSION=0x31 ID=A1B2C3D4 dB=43 min=35 max=49
