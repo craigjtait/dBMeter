@@ -12,42 +12,33 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 OUT = os.path.join(ROOT, "firmware", "dbmeter", "oled_font.h")
-INTER_REG = "/usr/share/fonts/truetype/macos/Inter-Regular.ttf"
+INTER_MED = "/usr/share/fonts/truetype/macos/Inter-SemiBold.ttf"
 INTER_BOLD = "/usr/share/fonts/truetype/macos/Inter-Bold.ttf"
-
-# Small (SSID/IP): Regular 10px, 8× AA, high threshold → thin 1-bit stems.
-# Db: Bold 32px, 4× AA, heavier threshold — do not change.
-SMALL_PX = 10
-SMALL_SCALE = 8
-SMALL_THRESH = 155
-DB_PX = 32
-DB_SCALE = 4
-DB_THRESH = 100
+SCALE = 4
+THRESH = 100  # after 4× AA downsample; lower = heavier
 
 
-def render_glyph(
-    font_path: str, px: int, ch: str, thresh: int, scale: int
-) -> tuple[int, int, int, int, int, list[int]]:
-    font = ImageFont.truetype(font_path, px * scale)
-    pad = 8 * scale
-    canvas = Image.new("L", (px * scale * 3 + pad * 2, px * scale * 3 + pad * 2), 0)
+def render_glyph(font_path: str, px: int, ch: str) -> tuple[int, int, int, int, int, list[int]]:
+    font = ImageFont.truetype(font_path, px * SCALE)
+    pad = 8 * SCALE
+    canvas = Image.new("L", (px * SCALE * 3 + pad * 2, px * SCALE * 3 + pad * 2), 0)
     draw = ImageDraw.Draw(canvas)
-    origin = (pad, pad + px * scale)
+    origin = (pad, pad + px * SCALE)
     draw.text(origin, ch, font=font, fill=255)
-    # Downsample with AA, then hard-threshold (higher thresh = thinner stems).
+    # Downsample with AA, then hard-threshold (smooth stems, 1-bit OLED).
     small = canvas.resize(
-        (canvas.size[0] // scale, canvas.size[1] // scale), Image.Resampling.LANCZOS
+        (canvas.size[0] // SCALE, canvas.size[1] // SCALE), Image.Resampling.LANCZOS
     )
-    origin_s = (pad // scale, pad // scale + px)
+    origin_s = (pad // SCALE, pad // SCALE + px)
     pixels = small.load()
     w, h = small.size
     ink = []
     for y in range(h):
         for x in range(w):
-            if pixels[x, y] >= thresh:
+            if pixels[x, y] >= THRESH:
                 ink.append((x, y))
     if not ink:
-        adv = max(1, int(round(font.getlength(ch) / scale)))
+        adv = max(1, int(round(font.getlength(ch) / SCALE)))
         return 0, 0, 0, 0, adv, []
     xs = [p[0] for p in ink]
     ys = [p[1] for p in ink]
@@ -57,10 +48,10 @@ def render_glyph(
     bits = []
     for y in range(y0, y1 + 1):
         for x in range(x0, x1 + 1):
-            bits.append(1 if pixels[x, y] >= thresh else 0)
+            bits.append(1 if pixels[x, y] >= THRESH else 0)
     xoff = x0 - origin_s[0]
     yoff = y0 - origin_s[1]
-    adv = int(round(font.getlength(ch) / scale))
+    adv = int(round(font.getlength(ch) / SCALE))
     if adv < 1:
         adv = gw + 1
     return gw, gh, xoff, yoff, adv, bits
@@ -83,20 +74,12 @@ def pack_bits(bits: list[int]) -> list[int]:
     return out
 
 
-def emit_face(
-    name: str,
-    font_path: str,
-    px: int,
-    first: int,
-    last: int,
-    thresh: int,
-    scale: int,
-) -> tuple[str, str, int, int]:
+def emit_face(name: str, font_path: str, px: int, first: int, last: int) -> tuple[str, str, int, int]:
     glyphs = []
     bitmaps = []
     off = 0
     for cp in range(first, last + 1):
-        gw, gh, xoff, yoff, adv, bits = render_glyph(font_path, px, chr(cp), thresh, scale)
+        gw, gh, xoff, yoff, adv, bits = render_glyph(font_path, px, chr(cp))
         packed = pack_bits(bits)
         glyphs.append((gw, gh, xoff, yoff, adv, off, packed))
         bitmaps.extend(packed)
@@ -129,20 +112,15 @@ def emit_face(
 
 
 def main() -> int:
-    small_c, _, sa, sd = emit_face(
-        "Small", INTER_REG, SMALL_PX, 0x20, 0x7E, SMALL_THRESH, SMALL_SCALE
-    )
-    db_c, _, da, dd = emit_face(
-        "Db", INTER_BOLD, DB_PX, ord("-"), ord("9"), DB_THRESH, DB_SCALE
-    )
+    small_c, _, sa, sd = emit_face("Small", INTER_MED, 12, 0x20, 0x7E)
+    db_c, _, da, dd = emit_face("Db", INTER_BOLD, 32, ord("-"), ord("9"))
     hdr = f"""#pragma once
 
 #include <stdint.h>
 
-// Proportional 1-bit glyphs rasterized from Inter (SIL Open Font License 1.1).
-// Not a 5×7/8×8 block font.
-// Small (SSID/IP/dBA): Inter Regular 10px, 8× AA, thresh 155 (thin).
-// Db: Inter Bold 32px, 4× AA, thresh 100 (unchanged).
+// Proportional 1-bit glyphs rasterized from Inter (SIL Open Font License 1.1)
+// at 4× with grayscale AA, then thresholded for SSD1309. Not a 5×7/8×8 block font.
+// Small: Inter SemiBold 12px, U+0020..U+007E. Db: Inter Bold 32px, '-' .. '9'.
 
 struct OledGlyph {{
   uint8_t w;
