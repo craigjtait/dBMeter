@@ -21,7 +21,7 @@ static constexpr size_t kDataChunk = 16;
 static constexpr int kFailLimit = 3;
 static constexpr const char* kApIp = "192.168.10.1";
 static constexpr int kSsidY = 0;
-static constexpr int kIpY = 15;
+static constexpr int kIpY = 12;
 static constexpr int kDbY = 22;
 static constexpr int kUnitY = 52;
 
