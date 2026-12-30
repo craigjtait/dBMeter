@@ -1,14 +1,16 @@
 #include <Wire.h>
 
 #include "dbm.h"
+#include "i2c_bus.h"
 #include "led.h"
+#include "oled.h"
 #include "pins.h"
 #include "sample.h"
 #include "web.h"
 #include "wifi_net.h"
 
-// Dual-core: I2C/sensor on core 1 (LED bar shares that core at lower
-// priority). Wi-Fi + HTTP/WebSocket on core 0.
+// Dual-core: I2C/sensor on core 1 (LED bar and OLED share that core at
+// lower priority). Wi-Fi + HTTP/WebSocket on core 0.
 
 static constexpr uint32_t SERIAL_BAUD = 115200;
 static constexpr uint32_t PRINT_INTERVAL_MS = 500;  // ~2 Hz serial, same as bring-up
@@ -36,7 +38,12 @@ static void sensor_task(void* /*arg*/) {
     uint8_t db = 0;
     uint8_t min_db = 0;
     uint8_t max_db = 0;
-    if (dbm_read_levels(Wire, db, min_db, max_db)) {
+    bool got = false;
+    {
+      I2cGuard lock;
+      got = dbm_read_levels(Wire, db, min_db, max_db);
+    }
+    if (got) {
       sample_store(db, min_db, max_db);
       const uint32_t now = millis();
       if ((now - last_print) >= PRINT_INTERVAL_MS) {
@@ -64,11 +71,20 @@ void setup() {
 
   sample_init();
 
+  bool wire_ok = false;
   if (!Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, I2C_FREQ_HZ)) {
     sensor_halt_message("Wire.begin failed");
   } else {
+    wire_ok = true;
     Wire.setTimeOut(50);
-    const DbmInitResult result = dbm_init(Wire, g_version, g_id);
+    if (!i2c_bus_mutex_init()) {
+      Serial.println("I2C mutex failed — OLED disabled; sensor still polling");
+    }
+    DbmInitResult result = DbmInitResult::BusError;
+    {
+      I2cGuard lock;
+      result = dbm_init(Wire, g_version, g_id);
+    }
     Serial.printf("VERSION=0x%02X (expected 0x%02X Regular MEMS)\n", g_version,
                   DBM_VERSION_REGULAR);
 
@@ -103,16 +119,21 @@ void setup() {
     }
   }
 
-  // LED init/task failure must not block Wi-Fi or the web UI.
+  // LED / OLED init failure must not block Wi-Fi or the web UI.
   (void)led_start();
 
   (void)wifi_net_start();
+  if (wire_ok) {
+    (void)oled_start();
+  } else {
+    Serial.println("OLED: skipped (no I2C) — web UI and LEDs still running");
+  }
   if (!web_start()) {
     Serial.println("Web UI failed to start");
   }
 }
 
 void loop() {
-  // I2C + LED on core 1. HTTP/WS on core 0.
+  // I2C + LED + OLED on core 1. HTTP/WS on core 0.
   delay(1000);
 }

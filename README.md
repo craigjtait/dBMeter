@@ -2,7 +2,7 @@
 
 Near-real-time sound level meter for an **ESP32-S3-DevKitC-1** and a **PCB Artists Regular** I2C MEMS dB module (VERSION **0x31**).
 
-Firmware reads calibrated dB over I2C, prints it on serial, drives a **WS2812B bar** from the same samples, and serves a local web page that streams those readings over WebSocket. **STA with AP fallback.**
+Firmware reads calibrated dB over I2C, prints it on serial, drives a **WS2812B bar** from the same samples, shows SSID / IP / live dB on a **2.42" SSD1309 OLED** when present, and serves a local web page that streams those readings over WebSocket. **STA with AP fallback.**
 
 Flash with **PlatformIO** (`pio run -t upload`) or **Arduino IDE**. Both use the same sketch in [`firmware/dbmeter/`](firmware/dbmeter/).
 
@@ -13,8 +13,9 @@ Flash with **PlatformIO** (`pio run -t upload`) or **Arduino IDE**. Both use the
 | Board | ESP32-S3-DevKitC-1 |
 | Module | PCB Artists Regular I2C dB meter, 7-bit address **0x48** |
 | Power | **3.3 V only** on the module **3V3** pin |
-| I2C | **SDA = GPIO 8**, **SCL = GPIO 9**, **100 kHz** |
+| I2C | **SDA = GPIO 8**, **SCL = GPIO 9**, **100 kHz** (shared by the dB meter and the OLED) |
 | Pull-ups | External **4.7 kΩ** on SDA and SCL to **3.3 V** (required at 100 kHz) |
+| OLED | **AITRIP 2.42"** **SSD1309 128×64** I2C (`2.42OLED-IIC VER:1.1`), 7-bit address **0x3C** (probe **0x3D** if 0x3C NACKs). Same SDA/SCL as the meter. Power from **3.3 V** |
 | WS2812B | **DIN = GPIO 10** via **SN74AHCT125** (3.3 V → 5 V). Same header as SDA/SCL. Default **N = 12**. Separate **5 V / 4 A** strip supply, common GND |
 | LED count | Compile-time `WS2812_LED_COUNT` (default **12**; set to **28** for a longer bar) |
 
@@ -33,6 +34,20 @@ GPIO 9 (SCL) --+----------------> SCL
             4.7 kΩ to 3.3 V
 INT                                leave open (not GPIO 10 — that pin is WS2812 DIN)
 
+ESP32-S3-DevKitC-1                 AITRIP 2.42" SSD1309 (4-pin I2C)
+------------------                 --------------------------------
+3V3  ----------------------------> VCC     *** 3.3 V, not 5 V ***
+GND  ----------------------------> GND
+GPIO 8 (SDA) --+----------------> SDA     shared with meter @ 0x48
+GPIO 9 (SCL) --+----------------> SCL     OLED @ 0x3C (0x3D fallback)
+               |
+            4.7 kΩ to 3.3 V (existing; some OLED boards add onboard 4.7 kΩ)
+
+Silkscreen **2.42OLED-IIC VER:1.1**. Pin order is often **GND, VCC, SCL,
+SDA** — match the silkscreen (do not assume VCC is pin 1). The board
+may print **0x78**; that is the 8-bit write address. Firmware uses
+7-bit **0x3C**.
+
 ESP32-S3-DevKitC-1                 WS2812B strip (5 V)
 ------------------                 -------------------
 GPIO 10 --> SN74AHCT125 --> DIN
@@ -40,11 +55,35 @@ GND  ----------------------------> GND  (common with MCU)
                                    5 V from the **separate 4 A supply**, not the 3.3 V rail
 ```
 
-**Do not put 5 V on the module 3V3 pin.** That destroys it. The I2C bus is open-drain and 5 V-tolerant, but module **VDD must stay 3.3 V**. Use the DevKit **3V3** rail, not **5V** / **VBUS**.
+**Do not put 5 V on the dB module 3V3 pin or the OLED VCC pin.** 5 V on the meter 3V3 pin destroys it. ESP32-S3 GPIOs are **not 5 V-tolerant**; OLED onboard pull-ups go to VCC, so OLED **VCC must be 3.3 V** or SDA/SCL sit at 5 V. Use the DevKit **3V3** rail, not **5V** / **VBUS**.
 
 Keep the I2C cable short (under ~15 cm). Keep the MEMS port (bottom of the module) clear.
 
 Power the strip from the **separate 5 V / 4 A** supply. Share **GND** with the ESP32. Do not power the strip from the MCU 3.3 V pin. Data is GPIO **10** only (same header as SDA=8 / SCL=9; not USB 19/20, not onboard RGB 48, not GPIO 21 on the opposite header).
+
+The OLED shares **GPIO 8 / 9** with the meter (addresses 0x3C vs 0x48). Left-header GPIOs 7, 11–14, and 15–18 stay free. No second I2C bus.
+
+### OLED (SSID, IP, live dB)
+
+When the panel ACKs at **0x3C** (or **0x3D**), firmware runs **U8g2** `SSD1309 128×64 NONAME0` on the shared Wire bus (SDA GPIO **8**, SCL GPIO **9**, 100 kHz). SSID and IP use **helvB10**; the live integer dB uses **logisoso28**; **dBA** is helvR08. The STA SSID is sanitized printable ASCII, truncated to 16 characters (CR/LF stripped) — **never a password**. STA IP if connected, else **192.168.10.1**. The firmware never sends a password to the display or to serial. `Wire` is mutexed so U8g2 cannot interleave with meter reads.
+
+### OLED still black after U8g2 init
+
+If serial prints `OLED: SSD1309 128x64 U8g2 @ 0x3C` (or `0x3D`) and the glass stays **fully black**, analog/VCC is off — firmware cannot create the ~12 V panel rail.
+
+**Do not** feed **5 V** into OLED **VCC** on this bus. 4-pin modules pull SDA/SCL up to VCC; 5 V there would overvoltage the **ESP32-S3** (not 5 V-tolerant) and the **3.3 V meter**. Keep OLED VCC on DevKit **3V3**. Listings that say “3.3 V/5 V” are about the module alone, not this shared bus.
+
+Bench checks:
+
+1. **VCC pin voltage** — meter OLED **VCC** to OLED **GND**. Expect **~3.3 V**. 0 V means a bad crimp or the wrong pin. ~5 V means it is on the 5 V rail — **unplug VCC** and move it to **3V3**.
+2. **3.3 V vs 5 V** — OLED VCC must be DevKit **3V3**, not **5V** / **VBUS**. A 2.42" boost that “wants 5 V” is not usable here without a **3.3 V I2C** path (this 4-pin board does not have one).
+3. **GND** — OLED GND, ESP32 GND, and meter GND are common. A floating OLED GND can ACK oddly or stay dark.
+4. **Polarity** — silkscreen is often **GND, VCC, SCL, SDA**. Do not assume pin 1 is VCC. Swapped VCC/GND can kill the panel. ACK at **0x3C** means SDA/SCL are at least on the bus.
+5. **3V3 under load** — a 2.42" panel can draw **20–40 mA** at full white. If 3V3 sags hard, the boost never starts. USB **3V3** should hold; a weak regulator will not.
+
+### If the OLED is absent or init fails
+
+If there is no ACK at **0x3C** or **0x3D**, serial prints `OLED: not found at 0x3C or 0x3D — continuing without display` and **Wi-Fi, HTTP, WebSocket, and the LED bar keep running**. The same is true for init or task failure, or if the panel drops off the bus later.
 
 ### LED count (12 default)
 
@@ -116,7 +155,7 @@ Fallback (curl / if WS is blocked):
 curl http://192.168.10.1/api/level
 ```
 
-I2C polling and the LED refresh run on **core 1** (LED at lower priority, and it skips a frame if RMT is still busy). Wi-Fi, HTTP, and WebSocket run on **core 0**, so a phone in another room should not stall the sensor or the bar.
+I2C polling, the LED refresh, and the OLED update run on **core 1** (LED and OLED at lower priority than the sensor; a mutex serializes Wire so the SSD1309 dump cannot interleave with meter reads). Wi-Fi, HTTP, and WebSocket run on **core 0**, so a phone in another room should not stall the sensor or the bar.
 
 ## Firmware
 
@@ -167,7 +206,7 @@ pio device monitor --port PORT
 
 Replace `PORT` with `COM3`, `/dev/ttyACM0`, `/dev/cu.usbmodem*`, etc. If the port does not appear, hold **BOOT**, tap **RST**, then upload; tap **RST** after it finishes.
 
-The Arduino sketch is unchanged: [`platformio.ini`](platformio.ini) sets `src_dir = firmware/dbmeter`. PlatformIO is pinned to `espressif32@6.10.0` (Arduino-ESP32 **2.0.17**). Arduino IDE instructions below still use Espressif **3.x**. The sketch builds on both. No extra libraries — HTTP/WebSocket uses the ESP-IDF server built into the Arduino core; the WS2812 path uses the ESP-IDF RMT driver already in that core.
+The Arduino sketch is unchanged: [`platformio.ini`](platformio.ini) sets `src_dir = firmware/dbmeter`. PlatformIO is pinned to `espressif32@6.10.0` (Arduino-ESP32 **2.0.17**) and pulls **olikraus/U8g2@2.36.18**. Arduino IDE instructions below still use Espressif **3.x**. Install **U8g2** by olikraus from Library Manager for Arduino IDE. HTTP/WebSocket uses the ESP-IDF server in the Arduino core; the WS2812 path uses the ESP-IDF RMT driver.
 
 ## How to flash (Arduino IDE, Arduino-ESP32 3.x)
 
@@ -177,13 +216,14 @@ The Arduino sketch is unchanged: [`platformio.ini`](platformio.ini) sets `src_di
    `https://espressif.github.io/arduino-esp32/package_esp32_index.json`
 
 3. **Boards Manager**: install **esp32 by Espressif Systems**, version **3.x** (not 2.x).
-4. **Tools** menu:
+4. **Library Manager**: install **U8g2** by olikraus (same library as `olikraus/U8g2` in PlatformIO).
+5. **Tools** menu:
    - Board: **ESP32S3 Dev Module**
    - USB CDC On Boot: **Enabled** if you use the native **USB** port; **Disabled** if you use the **UART** USB-serial port
    - Port: the board’s COM / `/dev/ttyACM*` / `/dev/cu.usb*`
    - Upload Speed: 921600 (or 460800 if uploads fail)
-5. **File → Open** `firmware/dbmeter/dbmeter.ino`.
-6. Click **Upload**. If the port does not appear, hold **BOOT**, tap **RST**, then upload; tap **RST** again after it finishes.
+6. **File → Open** `firmware/dbmeter/dbmeter.ino`.
+7. Click **Upload**. If the port does not appear, hold **BOOT**, tap **RST**, then upload; tap **RST** again after it finishes.
 
 Arduino CLI equivalent:
 
@@ -214,6 +254,7 @@ Wi-Fi: start
 Wi-Fi: no STA SSID — starting AP
 Wi-Fi: AP SSID DbMeter-A1B2
 Wi-Fi: AP IP 192.168.10.1
+OLED: SSD1309 128x64 U8g2 @ 0x3C  SDA=GPIO8 SCL=GPIO9 (missing panel is OK)
 HTTP: /  /api/level  /ws  (10 Hz JSON)
 VERSION=0x31 ID=A1B2C3D4 dB=42 min=35 max=48
 VERSION=0x31 ID=A1B2C3D4 dB=43 min=35 max=49
@@ -233,6 +274,7 @@ A quiet indoor room is often about **30–50 dBA**; talking nearby **50–70**; 
 | No serial text | Wrong USB port, baud not 115200, or CDC On Boot mismatch |
 | `Wi-Fi: STA fail` | Wrong SSID/password, or the AP is out of range |
 | `WS2812: init failed` / `task failed` | RMT channel unavailable — web UI and I2C still run; strip stays dark |
+| `OLED: not found` / `init failed` / `task failed` | Panel unplugged or wrong address — web UI and LEDs still run |
 
 ## Out of scope (later PRs)
 
