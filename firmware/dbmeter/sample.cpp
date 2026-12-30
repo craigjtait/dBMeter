@@ -1,6 +1,7 @@
 #include "sample.h"
 
 #include "dbm.h"
+#include "history.h"
 #include "pins.h"
 
 #include <Arduino.h>
@@ -35,6 +36,7 @@ void sample_init() {
   g_sample.tavg_ms = DBM_TAVG_FAST_MS;
   g_sample.weight = 'A';
   portEXIT_CRITICAL(&g_mux);
+  history_init();
 }
 
 void sample_store(uint8_t db, uint8_t min_db, uint8_t max_db) {
@@ -47,6 +49,8 @@ void sample_store(uint8_t db, uint8_t min_db, uint8_t max_db) {
   g_sample.leds = leds_from_db(db);
   g_sample.ok = true;
   portEXIT_CRITICAL(&g_mux);
+  // RAM-only; I2C / LED / OLED paths are unchanged if this is a no-op.
+  history_maybe_push(db);
 }
 
 LevelSample sample_load() {
@@ -64,10 +68,10 @@ int sample_format_json(char* buf, size_t buf_len) {
   const LevelSample s = sample_load();
   const int n = snprintf(
       buf, buf_len,
-      "{\"db\":%u,\"min\":%u,\"max\":%u,\"tavg_ms\":%u,\"weight\":\"%c\",\"leds\":%u,\"led_n\":%u}",
+      "{\"db\":%u,\"min\":%u,\"max\":%u,\"tavg_ms\":%u,\"weight\":\"%c\",\"leds\":%u,\"led_n\":%u,\"hs\":%u}",
       static_cast<unsigned>(s.db), static_cast<unsigned>(s.min_db), static_cast<unsigned>(s.max_db),
       static_cast<unsigned>(s.tavg_ms), s.weight, static_cast<unsigned>(s.leds),
-      static_cast<unsigned>(kLedN));
+      static_cast<unsigned>(kLedN), static_cast<unsigned>(history_seq()));
   if (n < 0 || static_cast<size_t>(n) >= buf_len) {
     return -1;
   }
