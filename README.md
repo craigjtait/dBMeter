@@ -65,7 +65,7 @@ The OLED shares **GPIO 8 / 9** with the meter (addresses 0x3C vs 0x48). Left-hea
 
 ### OLED (SSID, IP, live dB)
 
-When the panel ACKs at **0x3C** (or **0x3D**), firmware inits it as **SSD1309 128×64** (unlock `0xFD 0x12`, multiplex 64, COM 0x12, clock `0xA0`, VCOMH `0x34`; **no** SSD1306 charge-pump `0x8D` and **no** window commands `0x20`/`0x21`/`0x22`). Writes use **page addressing** (`0xB0` + column). The top of the panel shows the **established STA SSID** (sanitized printable ASCII, truncated to 16 characters; CR/LF stripped) and the **STA IP**, or the AP SSID and **192.168.10.1** if STA is not connected, in **2×2 filled 8-pixel glyphs** (brighter without raising global SSD1309 contrast). The rest of the 128×64 screen is the live integer dBA (unchanged 3× digits). The firmware never sends a password to the display or to serial. A panel that ACKs is not abandoned: init commands are sent one at a time and a NACK on one opcode does not skip the rest.
+When the panel ACKs at **0x3C** (or **0x3D**), firmware inits it as **SSD1309 / CH1116-class 128×64**: unlock `0xFD 0x12`, multiplex 64, COM 0x12, clock `0xA0`, VCOMH `0x34`, **contrast `0xFF`**, charge pump `0x8D 0x14`, DC-DC/IREF `0xAD 0x8B`, GPIO high `0xDC 0x03` (boost enable; reset default is GPIO low), then **display ON** `0xAF`. No window commands `0x20`/`0x21`/`0x22`. Writes use **page addressing** (`0xB0` + column). On boot the glass should **flash full white** (`0xA5` all-pixels-on) then show the UI (`0xA4` RAM, remap `0xA1`/`0xC8`, normal `0xA6`). The top of the panel shows the **established STA SSID** (sanitized printable ASCII, truncated to 16 characters; CR/LF stripped) and the **STA IP**, or the AP SSID and **192.168.10.1** if STA is not connected, in **2×2 filled 8-pixel glyphs**. The rest of the 128×64 screen is the live integer dBA (unchanged 3× digits). The firmware never sends a password to the display or to serial. A panel that ACKs is not abandoned: init commands are sent one at a time and a NACK on one opcode does not skip the rest.
 
 ### If the OLED is absent or init fails
 
@@ -240,6 +240,7 @@ Wi-Fi: no STA SSID — starting AP
 Wi-Fi: AP SSID DbMeter-A1B2
 Wi-Fi: AP IP 192.168.10.1
 OLED: SSD1309 128x64 @ 0x3C  SDA=GPIO8 SCL=GPIO9 (page mode; missing panel is OK)
+OLED: all-pixels-on (glass should flash white)
 HTTP: /  /api/level  /ws  (10 Hz JSON)
 VERSION=0x31 ID=A1B2C3D4 dB=42 min=35 max=48
 VERSION=0x31 ID=A1B2C3D4 dB=43 min=35 max=49

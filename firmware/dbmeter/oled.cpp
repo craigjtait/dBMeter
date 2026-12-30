@@ -122,13 +122,13 @@ static const uint8_t kFont[95][8] = {
     {0x6E, 0x3B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},  // ~
 };
 
-// SSD1309 (AITRIP 2.42" 128×64, silkscreen 2.42OLED-IIC VER:1.1).
-// Unlock first (0xFD 0x12). No SSD1306 charge pump (0x8D) — SSD1309 uses
-// an external booster on the module. No 0x20/0x21/0x22 window commands;
-// page addressing is the reset default and what flush_fb uses.
-// 128×64: multiplex 0x3F, COM pins 0x12.
+// SSD1309 / CH1116-class 2.42" 128×64 (AITRIP 2.42OLED-IIC VER:1.1).
+// Probe can ACK while the glass stays black if VCC/boost is off: SSD1309
+// GPIO defaults to output LOW (0xDC), CH1116/SH1106 DC-DC is off until
+// 0xAD 0x8B, and some boards still want SSD1306 charge pump 0x8D 0x14.
+// No 0x20/0x21/0x22 window commands. Page addressing is the reset default.
 static const uint8_t kInitCmds[] = {
-    0xFD, 0x12,  // unlock MCU interface (SSD1309 command lock)
+    0xFD, 0x12,  // unlock MCU interface (SSD1309: 0x12 unlock, 0x16 lock)
     0xAE,        // display off
     0xD5, 0xA0,  // clock (SSD1309 typical)
     0xA8, 0x3F,  // multiplex 64 → 128×64
@@ -137,11 +137,14 @@ static const uint8_t kInitCmds[] = {
     0xA1,        // segment remap
     0xC8,        // COM scan dec
     0xDA, 0x12,  // COM pins, 128×64
-    0x81, 0xDF,  // contrast
+    0x81, 0xFF,  // contrast max (black panel; global, but must be visible)
     0xD9, 0xF1,  // precharge
     0xDB, 0x34,  // VCOMH (SSD1309)
+    0x8D, 0x14,  // SSD1306-style charge pump (no-op or pump enable on clones)
+    0xAD, 0x8B,  // CH1116/SH1106 DC-DC / IREF enable
+    0xDC, 0x03,  // SSD1309 GPIO output HIGH (external VCC/boost enable)
     0xA4,        // resume RAM
-    0xA6,        // normal
+    0xA6,        // normal (not invert) for the SSID/IP/dB UI
     0x2E,        // no scroll
     0xAF,        // display on
 };
@@ -198,10 +201,8 @@ static bool oled_cmd(uint8_t c) {
 }
 
 static bool oled_cmd2(uint8_t c, uint8_t a) {
-  const uint8_t buf[3] = {0x00, c, a};
-  if (oled_txn(buf, sizeof(buf)) == 0) {
-    return true;
-  }
+  // Separate transactions so a clone cannot treat the argument as a new opcode
+  // in the same packet (0x14 after a ignored 0x8D is "set high column 4").
   return oled_cmd(c) && oled_cmd(a);
 }
 
@@ -353,7 +354,8 @@ static bool send_init_cmds() {
   while (i < n) {
     const uint8_t c = kInitCmds[i];
     const bool two_byte = (c == 0xFD || c == 0xD5 || c == 0xA8 || c == 0xD3 ||
-                           c == 0xDA || c == 0x81 || c == 0xD9 || c == 0xDB);
+                           c == 0xDA || c == 0x81 || c == 0xD9 || c == 0xDB ||
+                           c == 0x8D || c == 0xAD || c == 0xDC);
     bool ok = false;
     if (two_byte && i + 1 < n) {
       ok = oled_cmd2(c, kInitCmds[i + 1]);
@@ -371,24 +373,49 @@ static bool send_init_cmds() {
   return any_ack;
 }
 
-static bool oled_hw_init() {
+static void oled_bus_timeout(uint16_t ms) {
+  Wire.setTimeOut(ms);
+}
+
+// Probe already found the panel. Commands one at a time so a NACK on a
+// clone-specific opcode cannot abort the rest. Do not hold I2cGuard across
+// the booster-settle / all-pixels-on delays (sensor task is already running).
+static void oled_hw_init() {
   const uint16_t prev_to = Wire.getTimeOut();
-  Wire.setTimeOut(100);
-
-  // Probe already found the panel. Send init one command at a time so a
-  // NACK on a clone-specific opcode cannot abort the rest.
-  (void)send_init_cmds();
-  delay(50);  // SSD1309 VCC / GDDRAM settle after display-on
-  fb_clear();
-  const bool cleared = flush_fb();
-  if (!cleared) {
-    Serial.println("OLED: GDDRAM write failed once — retrying page flush");
-    (void)flush_fb();
+  {
+    I2cGuard lock;
+    oled_bus_timeout(100);
+    (void)send_init_cmds();
   }
+  delay(100);  // charge pump / GPIO boost settle; bus free for the meter
 
-  Wire.setTimeOut(prev_to);
-  // Address ACKed at probe; do not give up. Task will keep flushing.
-  return true;
+  {
+    I2cGuard lock;
+    oled_bus_timeout(100);
+    (void)oled_cmd(0xAF);  // display ON again after VCC rise
+    (void)oled_cmd2(0x81, 0xFF);
+    (void)oled_cmd(0xA5);  // entire display ON (ignore RAM) — boot flash
+  }
+  Serial.println("OLED: all-pixels-on (glass should flash white)");
+  delay(200);
+
+  {
+    I2cGuard lock;
+    oled_bus_timeout(100);
+    (void)oled_cmd(0xA4);  // back to RAM
+    (void)oled_cmd(0xA6);  // normal, not invert
+    (void)oled_cmd(0xA1);  // remap (upright)
+    (void)oled_cmd(0xC8);
+    (void)oled_cmd(0xAF);
+    fb_clear();
+    const bool cleared = flush_fb();
+    if (!cleared) {
+      Serial.println("OLED: GDDRAM write failed once — retrying page flush");
+      (void)flush_fb();
+    }
+    (void)oled_cmd(0xAF);
+    Wire.setTimeOut(prev_to);
+  }
 }
 
 static void oled_task(void* /*arg*/) {
@@ -469,11 +496,10 @@ bool oled_start() {
     return false;
   }
   g_addr = found;
+  Serial.printf("OLED: SSD1309 128x64 @ 0x%02X  SDA=GPIO%d SCL=GPIO%d (page mode; missing panel is OK)\n",
+                static_cast<unsigned>(g_addr), PIN_I2C_SDA, PIN_I2C_SCL);
 
-  {
-    I2cGuard lock;
-    (void)oled_hw_init();
-  }
+  oled_hw_init();
 
   const BaseType_t created = xTaskCreatePinnedToCore(
       oled_task, "oled", kOledStack, nullptr, kOledPriority, nullptr, kOledCore);
@@ -483,7 +509,5 @@ bool oled_start() {
   }
 
   g_ok = true;
-  Serial.printf("OLED: SSD1309 128x64 @ 0x%02X  SDA=GPIO%d SCL=GPIO%d (page mode; missing panel is OK)\n",
-                static_cast<unsigned>(g_addr), PIN_I2C_SDA, PIN_I2C_SCL);
   return true;
 }
