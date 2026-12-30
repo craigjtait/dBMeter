@@ -2,7 +2,7 @@
 
 Near-real-time sound level meter for an **ESP32-S3-DevKitC-1** and a **PCB Artists Regular** I2C MEMS dB module (VERSION **0x31**).
 
-Firmware reads calibrated dB over I2C, prints it on serial, drives a **WS2812B bar** from the same samples, and serves a local web page that streams those readings over WebSocket. **STA with AP fallback.**
+Firmware reads calibrated dB over I2C, prints it on serial, drives a **WS2812B bar** from the same samples, and serves a local web page that streams those readings over WebSocket. The page also graphs **~5 minutes** of dB kept in **RAM** (cleared on reboot). **STA with AP fallback.**
 
 Flash with **PlatformIO** (`pio run -t upload`) or **Arduino IDE**. Both use the same sketch in [`firmware/dbmeter/`](firmware/dbmeter/).
 
@@ -101,20 +101,28 @@ Open `/` on the AP or STA address. The page is served from flash (no cloud, no C
 | Large dB number | Integer A-weighted SPL, last 125 ms window (green &lt; 60, amber 60–90, red ≥ 90) |
 | Bar | Same mapping as the WS2812 strip: 30–120 dB across `led_n` segments (default 12), green / yellow / red |
 | Min / Max | Module min and max since power-up (or min/max clear) |
+| 5 min graph | RAM ring buffer, **125 ms** samples, **2400** points (~5 minutes). Grows from the right until full; **reboot clears it** (not stored in NVS/flash) |
 | Footer | Tavg (125 ms) and weighting (A) |
 | LIVE | WebSocket connected; otherwise the page polls `GET /api/level` |
+
+If `/api/history` fails to register, or the browser cannot fetch or draw the graph, the live number, bar, HTTP, WebSocket, LEDs, and OLED (when present) keep running. History is RAM-only and does not touch I2C.
 
 WebSocket **`/ws`** pushes JSON about **10 times per second**:
 
 ```json
-{"db":42,"min":35,"max":48,"tavg_ms":125,"weight":"A","leds":2,"led_n":12}
+{"db":42,"min":35,"max":48,"tavg_ms":125,"weight":"A","leds":2,"led_n":12,"hs":42}
 ```
+
+`hs` is the history sequence (RAM samples accepted since boot). The page uses it to append graph points without stuffing 2400 samples into every WS frame.
 
 Fallback (curl / if WS is blocked):
 
 ```bash
 curl http://192.168.10.1/api/level
+curl http://192.168.10.1/api/history
 ```
+
+`GET /api/history` returns JSON `{"dt_ms":125,"n":2400,"count":…,"seq":…,"samples":[…]}` (oldest first). `count` grows until 2400, then the ring overwrites the oldest sample.
 
 I2C polling and the LED refresh run on **core 1** (LED at lower priority, and it skips a frame if RMT is still busy). Wi-Fi, HTTP, and WebSocket run on **core 0**, so a phone in another room should not stall the sensor or the bar.
 
@@ -214,7 +222,7 @@ Wi-Fi: start
 Wi-Fi: no STA SSID — starting AP
 Wi-Fi: AP SSID DbMeter-A1B2
 Wi-Fi: AP IP 192.168.10.1
-HTTP: /  /api/level  /ws  (10 Hz JSON)
+HTTP: /  /api/level  /api/history  /ws  (10 Hz JSON; 5 min RAM @ 125 ms)
 VERSION=0x31 ID=A1B2C3D4 dB=42 min=35 max=48
 VERSION=0x31 ID=A1B2C3D4 dB=43 min=35 max=49
 ```

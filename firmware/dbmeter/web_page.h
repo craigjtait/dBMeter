@@ -43,6 +43,9 @@ static const char WEB_PAGE[] = R"html(<!DOCTYPE html>
   .stat { flex: 1; background: #0c0e14; border: 1px solid var(--line); border-radius: 0.85rem; padding: 0.85rem 1rem; }
   .stat span { display: block; color: var(--muted); font-size: 0.7rem; letter-spacing: 0.16em; }
   .stat strong { display: block; margin-top: 0.2rem; font-size: 1.75rem; font-variant-numeric: tabular-nums; }
+  .chart { margin-top: 1.25rem; }
+  .chart canvas { width: 100%; height: 9.5rem; display: block; background: #0c0e14; border: 1px solid var(--line); border-radius: 0.85rem; }
+  .chart-meta { display: flex; justify-content: space-between; margin-top: 0.4rem; color: var(--muted); font-size: 0.7rem; letter-spacing: 0.14em; text-transform: uppercase; }
   footer { width: min(42rem, 100%); margin-top: 0.9rem; color: var(--muted); font-size: 0.8rem; display: flex; justify-content: space-between; }
 </style>
 </head>
@@ -61,6 +64,10 @@ static const char WEB_PAGE[] = R"html(<!DOCTYPE html>
     <div class="stat"><span>Min</span><strong id="min">—</strong></div>
     <div class="stat"><span>Max</span><strong id="max">—</strong></div>
   </div>
+  <div class="chart">
+    <canvas id="hist" width="840" height="160" aria-label="five minute dB history"></canvas>
+    <div class="chart-meta"><span>−5 min · RAM</span><span>now</span></div>
+  </div>
 </main>
 <footer>
   <span id="meta">125 ms · A-weight</span>
@@ -74,7 +81,14 @@ static const char WEB_PAGE[] = R"html(<!DOCTYPE html>
   const liveEl = document.getElementById("live");
   const metaEl = document.getElementById("meta");
   const bar = document.getElementById("bar");
+  const histCanvas = document.getElementById("hist");
   const segs = [];
+  const HIST_CAP_MAX = 4096;
+  const HIST_CAP_DEFAULT = 2400;
+  let histSamples = [];
+  let histCap = HIST_CAP_DEFAULT;
+  let histHs = null;
+  let histDrawQueued = false;
 
   function clampInt(v, lo, hi) {
     v = Number(v);
@@ -105,6 +119,136 @@ static const char WEB_PAGE[] = R"html(<!DOCTYPE html>
 
   rebuildBar(12);
 
+  function clampDb(v) {
+    v = Number(v);
+    if (!Number.isFinite(v)) return null;
+    v = Math.round(v);
+    if (v < 0 || v > 254) return null;
+    return v;
+  }
+
+  function queueHistDraw() {
+    if (histDrawQueued) return;
+    histDrawQueued = true;
+    requestAnimationFrame(function () {
+      histDrawQueued = false;
+      drawHist();
+    });
+  }
+
+  function drawHist() {
+    if (!histCanvas || typeof histCanvas.getContext !== "function") return;
+    try {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const cssW = histCanvas.clientWidth || 840;
+      const cssH = histCanvas.clientHeight || 160;
+      const w = Math.max(1, Math.floor(cssW * dpr));
+      const h = Math.max(1, Math.floor(cssH * dpr));
+      if (histCanvas.width !== w) histCanvas.width = w;
+      if (histCanvas.height !== h) histCanvas.height = h;
+      const ctx = histCanvas.getContext("2d");
+      if (!ctx) return;
+      ctx.clearRect(0, 0, w, h);
+      const padL = Math.round(28 * dpr);
+      const padR = Math.round(8 * dpr);
+      const padT = Math.round(8 * dpr);
+      const padB = Math.round(8 * dpr);
+      const gw = Math.max(1, w - padL - padR);
+      const gh = Math.max(1, h - padT - padB);
+      function yOf(db) {
+        const v = Math.max(30, Math.min(120, db));
+        return padT + (1 - (v - 30) / 90) * gh;
+      }
+      ctx.lineWidth = Math.max(1, dpr);
+      ctx.font = Math.round(10 * dpr) + "px ui-sans-serif, system-ui, sans-serif";
+      ctx.textBaseline = "middle";
+      const ticks = [120, 90, 60, 30];
+      for (let t = 0; t < ticks.length; t++) {
+        const y = yOf(ticks[t]);
+        ctx.strokeStyle = "#2a3142";
+        ctx.beginPath();
+        ctx.moveTo(padL, y);
+        ctx.lineTo(w - padR, y);
+        ctx.stroke();
+        ctx.fillStyle = "#8b93a7";
+        ctx.textAlign = "right";
+        ctx.fillText(String(ticks[t]), padL - 4 * dpr, y);
+      }
+      const n = histSamples.length;
+      const cap = histCap > 1 ? histCap : HIST_CAP_DEFAULT;
+      if (n < 2) return;
+      const grad = ctx.createLinearGradient(0, padT, 0, padT + gh);
+      grad.addColorStop(0, "#ff5a4e");
+      grad.addColorStop(0.333, "#f0c43a");
+      grad.addColorStop(0.666, "#3ee07a");
+      grad.addColorStop(1, "#3ee07a");
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const x = padL + ((i + (cap - n)) / (cap - 1)) * gw;
+        const y = yOf(histSamples[i]);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = Math.max(1.5, 1.25 * dpr);
+      ctx.lineJoin = "round";
+      ctx.stroke();
+      const lastX = padL + ((n - 1 + (cap - n)) / (cap - 1)) * gw;
+      ctx.lineTo(lastX, padT + gh);
+      ctx.lineTo(padL + ((cap - n) / (cap - 1)) * gw, padT + gh);
+      ctx.closePath();
+      ctx.globalAlpha = 0.18;
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    } catch (e) {}
+  }
+
+  function ingestHistory(msg) {
+    if (!msg || typeof msg !== "object" || !Array.isArray(msg.samples)) return;
+    const cap = clampInt(msg.n, 1, HIST_CAP_MAX) || HIST_CAP_DEFAULT;
+    const out = [];
+    const limit = Math.min(msg.samples.length, cap);
+    for (let i = 0; i < limit; i++) {
+      const v = clampDb(msg.samples[i]);
+      if (v == null) continue;
+      out.push(v);
+    }
+    histCap = cap;
+    histSamples = out;
+    const seq = Number(msg.seq);
+    histHs = Number.isFinite(seq) ? seq : histHs;
+    queueHistDraw();
+  }
+
+  function loadHistory() {
+    fetch("/api/history", { cache: "no-store" }).then(function (r) {
+      if (!r.ok) throw new Error("history");
+      return r.json();
+    }).then(ingestHistory).catch(function () {});
+  }
+
+  function applyHistSample(db, hs) {
+    if (!Number.isFinite(hs)) return;
+    if (histHs == null) {
+      histHs = hs;
+      return;
+    }
+    if (hs === histHs) return;
+    if (hs === histHs + 1 || (histHs === 4294967295 && hs === 0)) {
+      const v = clampDb(db);
+      if (v != null) {
+        histSamples.push(v);
+        if (histSamples.length > histCap) histSamples.splice(0, histSamples.length - histCap);
+        queueHistDraw();
+      }
+      histHs = hs;
+      return;
+    }
+    histHs = hs;
+    loadHistory();
+  }
+
   function apply(msg) {
     if (!msg || typeof msg !== "object") return;
     const db = Number(msg.db);
@@ -125,6 +269,7 @@ static const char WEB_PAGE[] = R"html(<!DOCTYPE html>
     if (db >= 90) dbEl.style.color = "var(--r)";
     else if (db >= 60) dbEl.style.color = "var(--y)";
     else dbEl.style.color = "var(--g)";
+    try { applyHistSample(db, Number(msg.hs)); } catch (e) {}
   }
 
   function setLive(on, label) {
@@ -164,6 +309,7 @@ static const char WEB_PAGE[] = R"html(<!DOCTYPE html>
       retry = 0;
       stopPoll();
       setLive(true, "live");
+      loadHistory();
     };
     ws.onmessage = function (ev) {
       try { apply(JSON.parse(ev.data)); } catch (e) {}
@@ -178,6 +324,8 @@ static const char WEB_PAGE[] = R"html(<!DOCTYPE html>
   }
 
   connectWs();
+  loadHistory();
+  window.addEventListener("resize", queueHistDraw);
 })();
 </script>
 </body>
