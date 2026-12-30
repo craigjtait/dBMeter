@@ -122,24 +122,24 @@ static const uint8_t kFont[95][8] = {
     {0x6E, 0x3B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},  // ~
 };
 
-// Page addressing (SSD1306 reset default). Do not use 0x20/0x21/0x22 —
-// SH1106 clones NACK or treat those bytes as extra commands, which aborted
-// init while GDDRAM stayed at power-on garbage.
-// 128×64: multiplex 0x3F (64 rows), COM pins 0x12. 128×32 would be 0x1F / 0x02.
+// SSD1309 (AITRIP 2.42" 128×64, silkscreen 2.42OLED-IIC VER:1.1).
+// Unlock first (0xFD 0x12). No SSD1306 charge pump (0x8D) — SSD1309 uses
+// an external booster on the module. No 0x20/0x21/0x22 window commands;
+// page addressing is the reset default and what flush_fb uses.
+// 128×64: multiplex 0x3F, COM pins 0x12.
 static const uint8_t kInitCmds[] = {
+    0xFD, 0x12,  // unlock MCU interface (SSD1309 command lock)
     0xAE,        // display off
-    0xD5, 0x80,  // clock
+    0xD5, 0xA0,  // clock (SSD1309 typical)
     0xA8, 0x3F,  // multiplex 64 → 128×64
     0xD3, 0x00,  // offset
     0x40,        // start line
-    0x8D, 0x14,  // SSD1306 charge pump
-    0xAD, 0x8B,  // SH1106 DC-DC (ignored by SSD1306)
     0xA1,        // segment remap
     0xC8,        // COM scan dec
     0xDA, 0x12,  // COM pins, 128×64
-    0x81, 0xCF,  // contrast
+    0x81, 0xDF,  // contrast
     0xD9, 0xF1,  // precharge
-    0xDB, 0x40,  // VCOM
+    0xDB, 0x34,  // VCOMH (SSD1309)
     0xA4,        // resume RAM
     0xA6,        // normal
     0x2E,        // no scroll
@@ -234,8 +234,7 @@ static bool send_data(const uint8_t* data, size_t n) {
   return true;
 }
 
-// Page addressing: set page + column, then 128 bytes. Works on SSD1306 and
-// SH1106 (no 0x21/0x22 window). Column 0 is correct for 0.96" SSD1306.
+// Page addressing: set page + column, then 128 bytes. No 0x21/0x22 window.
 static bool flush_fb() {
   for (uint8_t page = 0; page < 8; ++page) {
     if (!oled_cmd(static_cast<uint8_t>(0xB0 | page))) {
@@ -269,7 +268,7 @@ static void fb_pixel(int x, int y) {
 }
 
 // fill: stamp a 2×2 block per font pixel so SSID/IP read brighter without
-// a global SSD1306 contrast change (that would also blow out the dB number).
+// a global SSD1309 contrast change (that would also blow out the dB number).
 static void draw_char(int x, int y, unsigned char ch, int scale, bool fill) {
   if (scale < 1) {
     scale = 1;
@@ -353,7 +352,7 @@ static bool send_init_cmds() {
   bool any_ack = false;
   while (i < n) {
     const uint8_t c = kInitCmds[i];
-    const bool two_byte = (c == 0xD5 || c == 0xA8 || c == 0xD3 || c == 0x8D || c == 0xAD ||
+    const bool two_byte = (c == 0xFD || c == 0xD5 || c == 0xA8 || c == 0xD3 ||
                            c == 0xDA || c == 0x81 || c == 0xD9 || c == 0xDB);
     bool ok = false;
     if (two_byte && i + 1 < n) {
@@ -379,7 +378,7 @@ static bool oled_hw_init() {
   // Probe already found the panel. Send init one command at a time so a
   // NACK on a clone-specific opcode cannot abort the rest.
   (void)send_init_cmds();
-  delay(10);
+  delay(50);  // SSD1309 VCC / GDDRAM settle after display-on
   fb_clear();
   const bool cleared = flush_fb();
   if (!cleared) {
@@ -484,7 +483,7 @@ bool oled_start() {
   }
 
   g_ok = true;
-  Serial.printf("OLED: SSD1306 128x64 @ 0x%02X  SDA=GPIO%d SCL=GPIO%d (page mode; missing panel is OK)\n",
+  Serial.printf("OLED: SSD1309 128x64 @ 0x%02X  SDA=GPIO%d SCL=GPIO%d (page mode; missing panel is OK)\n",
                 static_cast<unsigned>(g_addr), PIN_I2C_SDA, PIN_I2C_SCL);
   return true;
 }

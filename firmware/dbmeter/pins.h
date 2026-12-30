@@ -12,13 +12,13 @@ static constexpr int PIN_I2C_SDA = 8;
 static constexpr int PIN_I2C_SCL = 9;
 static constexpr uint32_t I2C_FREQ_HZ = 100000;
 
-// DIY0141 0.96" SSD1306 128×64 shares the dB-meter I2C bus. 7-bit address
-// 0x3C (SA0 low; silkscreen 0x78 is the 8-bit write form). 0x3D is probed
-// if 0x3C NACKs. Does not collide with the meter at 0x48, so no second
-// bus / extra left-header pins (7, 11–14, 15–18). Existing 4.7 kΩ
-// pull-ups stay; some OLED boards add another pair to VCC — power the
-// panel from 3.3 V so those pull-ups are not 5 V (ESP32-S3 is not 5 V
-// tolerant).
+// AITRIP 2.42" SSD1309 128×64 (silkscreen 2.42OLED-IIC VER:1.1) shares the
+// dB-meter I2C bus. 7-bit address 0x3C (SA0 low; silkscreen 0x78 is the
+// 8-bit write form). 0x3D is probed if 0x3C NACKs. Does not collide with
+// the meter at 0x48, so no second bus / extra left-header pins (7, 11–14,
+// 15–18). Existing 4.7 kΩ pull-ups stay; some OLED boards add another
+// pair to VCC — power the panel from 3.3 V so those pull-ups are not 5 V
+// (ESP32-S3 is not 5 V tolerant).
 static constexpr uint8_t OLED_I2C_ADDR = 0x3C;
 static constexpr uint8_t OLED_I2C_ADDR_ALT = 0x3D;
 static constexpr int OLED_WIDTH = 128;

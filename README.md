@@ -2,7 +2,7 @@
 
 Near-real-time sound level meter for an **ESP32-S3-DevKitC-1** and a **PCB Artists Regular** I2C MEMS dB module (VERSION **0x31**).
 
-Firmware reads calibrated dB over I2C, prints it on serial, drives a **WS2812B bar** from the same samples, shows SSID / IP / live dB on a **0.96" SSD1306 OLED** when present, and serves a local web page that streams those readings over WebSocket. **STA with AP fallback.**
+Firmware reads calibrated dB over I2C, prints it on serial, drives a **WS2812B bar** from the same samples, shows SSID / IP / live dB on a **2.42" SSD1309 OLED** when present, and serves a local web page that streams those readings over WebSocket. **STA with AP fallback.**
 
 Flash with **PlatformIO** (`pio run -t upload`) or **Arduino IDE**. Both use the same sketch in [`firmware/dbmeter/`](firmware/dbmeter/).
 
@@ -15,7 +15,7 @@ Flash with **PlatformIO** (`pio run -t upload`) or **Arduino IDE**. Both use the
 | Power | **3.3 V only** on the module **3V3** pin |
 | I2C | **SDA = GPIO 8**, **SCL = GPIO 9**, **100 kHz** (shared by the dB meter and the OLED) |
 | Pull-ups | External **4.7 kΩ** on SDA and SCL to **3.3 V** (required at 100 kHz) |
-| OLED | **DIY0141** 0.96" **SSD1306 128×64** I2C, 7-bit address **0x3C** (probe **0x3D** if 0x3C NACKs). Same SDA/SCL as the meter. Power from **3.3 V** |
+| OLED | **AITRIP 2.42"** **SSD1309 128×64** I2C (`2.42OLED-IIC VER:1.1`), 7-bit address **0x3C** (probe **0x3D** if 0x3C NACKs). Same SDA/SCL as the meter. Power from **3.3 V** |
 | WS2812B | **DIN = GPIO 10** via **SN74AHCT125** (3.3 V → 5 V). Same header as SDA/SCL. Default **N = 12**. Separate **5 V / 4 A** strip supply, common GND |
 | LED count | Compile-time `WS2812_LED_COUNT` (default **12**; set to **28** for a longer bar) |
 
@@ -34,8 +34,8 @@ GPIO 9 (SCL) --+----------------> SCL
             4.7 kΩ to 3.3 V
 INT                                leave open (not GPIO 10 — that pin is WS2812 DIN)
 
-ESP32-S3-DevKitC-1                 DIY0141 0.96" SSD1306 (4-pin)
-------------------                 ------------------------------
+ESP32-S3-DevKitC-1                 AITRIP 2.42" SSD1309 (4-pin I2C)
+------------------                 --------------------------------
 3V3  ----------------------------> VCC     *** 3.3 V, not 5 V ***
 GND  ----------------------------> GND
 GPIO 8 (SDA) --+----------------> SDA     shared with meter @ 0x48
@@ -43,9 +43,10 @@ GPIO 9 (SCL) --+----------------> SCL     OLED @ 0x3C (0x3D fallback)
                |
             4.7 kΩ to 3.3 V (existing; some OLED boards add onboard 4.7 kΩ)
 
-Module pin order is often **VCC, GND, SCL, SDA** — match the silkscreen
-(some batches swap VCC/GND). The board may print **0x78**; that is the
-8-bit write address. Firmware uses 7-bit **0x3C**.
+Silkscreen **2.42OLED-IIC VER:1.1**. Pin order is often **GND, VCC, SCL,
+SDA** — match the silkscreen (do not assume VCC is pin 1). The board
+may print **0x78**; that is the 8-bit write address. Firmware uses
+7-bit **0x3C**.
 
 ESP32-S3-DevKitC-1                 WS2812B strip (5 V)
 ------------------                 -------------------
@@ -64,7 +65,7 @@ The OLED shares **GPIO 8 / 9** with the meter (addresses 0x3C vs 0x48). Left-hea
 
 ### OLED (SSID, IP, live dB)
 
-When the panel ACKs at **0x3C** (or **0x3D**), firmware inits it as **128×64** (multiplex 64, COM 0x12) using **page addressing** — not SSD1306 horizontal windows `0x21`/`0x22`, which some DIY0141 clones NACK, leaving GDDRAM as random power-on pixels. The top of the panel shows the **established STA SSID** (sanitized printable ASCII, truncated to 16 characters; CR/LF stripped) and the **STA IP**, or the AP SSID and **192.168.10.1** if STA is not connected, in **2×2 filled 8-pixel glyphs** (brighter without raising global SSD1306 contrast). The rest of the 128×64 screen is the live integer dBA (unchanged 3× digits). The firmware never sends a password to the display or to serial. A panel that ACKs is not abandoned: init commands are sent one at a time and a NACK on one opcode does not skip the rest.
+When the panel ACKs at **0x3C** (or **0x3D**), firmware inits it as **SSD1309 128×64** (unlock `0xFD 0x12`, multiplex 64, COM 0x12, clock `0xA0`, VCOMH `0x34`; **no** SSD1306 charge-pump `0x8D` and **no** window commands `0x20`/`0x21`/`0x22`). Writes use **page addressing** (`0xB0` + column). The top of the panel shows the **established STA SSID** (sanitized printable ASCII, truncated to 16 characters; CR/LF stripped) and the **STA IP**, or the AP SSID and **192.168.10.1** if STA is not connected, in **2×2 filled 8-pixel glyphs** (brighter without raising global SSD1309 contrast). The rest of the 128×64 screen is the live integer dBA (unchanged 3× digits). The firmware never sends a password to the display or to serial. A panel that ACKs is not abandoned: init commands are sent one at a time and a NACK on one opcode does not skip the rest.
 
 ### If the OLED is absent or init fails
 
@@ -140,7 +141,7 @@ Fallback (curl / if WS is blocked):
 curl http://192.168.10.1/api/level
 ```
 
-I2C polling, the LED refresh, and the OLED update run on **core 1** (LED and OLED at lower priority than the sensor; a mutex serializes Wire so the SSD1306 dump cannot interleave with meter reads). Wi-Fi, HTTP, and WebSocket run on **core 0**, so a phone in another room should not stall the sensor or the bar.
+I2C polling, the LED refresh, and the OLED update run on **core 1** (LED and OLED at lower priority than the sensor; a mutex serializes Wire so the SSD1309 dump cannot interleave with meter reads). Wi-Fi, HTTP, and WebSocket run on **core 0**, so a phone in another room should not stall the sensor or the bar.
 
 ## Firmware
 
@@ -191,7 +192,7 @@ pio device monitor --port PORT
 
 Replace `PORT` with `COM3`, `/dev/ttyACM0`, `/dev/cu.usbmodem*`, etc. If the port does not appear, hold **BOOT**, tap **RST**, then upload; tap **RST** after it finishes.
 
-The Arduino sketch is unchanged: [`platformio.ini`](platformio.ini) sets `src_dir = firmware/dbmeter`. PlatformIO is pinned to `espressif32@6.10.0` (Arduino-ESP32 **2.0.17**). Arduino IDE instructions below still use Espressif **3.x**. The sketch builds on both. No extra libraries — HTTP/WebSocket uses the ESP-IDF server built into the Arduino core; the WS2812 path uses the ESP-IDF RMT driver already in that core; the OLED is a thin SSD1306 driver in this repo.
+The Arduino sketch is unchanged: [`platformio.ini`](platformio.ini) sets `src_dir = firmware/dbmeter`. PlatformIO is pinned to `espressif32@6.10.0` (Arduino-ESP32 **2.0.17**). Arduino IDE instructions below still use Espressif **3.x**. The sketch builds on both. No extra libraries — HTTP/WebSocket uses the ESP-IDF server built into the Arduino core; the WS2812 path uses the ESP-IDF RMT driver already in that core; the OLED is a thin SSD1309 driver in this repo.
 
 ## How to flash (Arduino IDE, Arduino-ESP32 3.x)
 
@@ -238,7 +239,7 @@ Wi-Fi: start
 Wi-Fi: no STA SSID — starting AP
 Wi-Fi: AP SSID DbMeter-A1B2
 Wi-Fi: AP IP 192.168.10.1
-OLED: SSD1306 128x64 @ 0x3C  SDA=GPIO8 SCL=GPIO9 (page mode; missing panel is OK)
+OLED: SSD1309 128x64 @ 0x3C  SDA=GPIO8 SCL=GPIO9 (page mode; missing panel is OK)
 HTTP: /  /api/level  /ws  (10 Hz JSON)
 VERSION=0x31 ID=A1B2C3D4 dB=42 min=35 max=48
 VERSION=0x31 ID=A1B2C3D4 dB=43 min=35 max=49

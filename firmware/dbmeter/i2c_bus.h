@@ -1,6 +1,6 @@
 #pragma once
 
-// Mutex for the shared Wire bus (dB meter @ 0x48 and SSD1306 OLED @ 0x3C).
+// Mutex for the shared Wire bus (dB meter @ 0x48 and SSD1309 OLED @ 0x3C).
 // Wire on ESP32 is not thread-safe; sensor_task and oled_task both use it.
 
 bool i2c_bus_mutex_init();
